@@ -252,9 +252,9 @@ def test_doodstream_requests_verify_tls_and_time_out(monkeypatch):
     def fake_get(url, **kwargs):
         calls.append(kwargs)
         text = embed if "/e/" in url else "https://cdn.example/video"
-        return SimpleNamespace(text=text, raise_for_status=lambda: None)
+        return SimpleNamespace(text=text, url=url, raise_for_status=lambda: None)
 
-    monkeypatch.setattr(doodstream.niquests, "get", fake_get)
+    monkeypatch.setattr(doodstream.requests, "get", fake_get)
 
     link = doodstream.get_direct_link_from_doodstream("https://dood.li/e/x")
 
@@ -262,8 +262,11 @@ def test_doodstream_requests_verify_tls_and_time_out(monkeypatch):
     assert "token=tok123" in link
     assert len(calls) == 2
     for kwargs in calls:
+        assert kwargs["impersonate"] == "chrome"
         assert kwargs.get("verify", True) is True
         assert kwargs["timeout"]
+        assert kwargs["curl_options"][doodstream.CurlOpt.PROTOCOLS_STR] == "https"
+        assert kwargs["curl_options"][doodstream.CurlOpt.REDIR_PROTOCOLS_STR] == "https"
 
 
 @pytest.mark.parametrize(
