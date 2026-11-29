@@ -265,6 +265,8 @@ def test_doodstream_requests_verify_tls_and_time_out(monkeypatch):
         assert kwargs["impersonate"] == "chrome"
         assert kwargs.get("verify", True) is True
         assert kwargs["timeout"]
+        assert kwargs["curl_options"][doodstream.CurlOpt.PROTOCOLS_STR] == "https"
+        assert kwargs["curl_options"][doodstream.CurlOpt.REDIR_PROTOCOLS_STR] == "https"
 
 
 @pytest.mark.parametrize(

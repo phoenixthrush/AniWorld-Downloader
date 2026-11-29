@@ -5,7 +5,7 @@ import sys
 import time
 from urllib.parse import urljoin
 
-from curl_cffi import requests
+from curl_cffi import CurlOpt, requests
 
 try:
     from ...config import DEFAULT_USER_AGENT
@@ -51,7 +51,14 @@ def _generate_random_string(length=10):
 def _doodstream_get(url, headers):
     """Fetch with Chrome's TLS fingerprint, which Cloudflare lets through."""
     resp = requests.get(
-        url, headers=headers, impersonate="chrome", timeout=REQUEST_TIMEOUT
+        url,
+        headers=headers,
+        impersonate="chrome",
+        timeout=REQUEST_TIMEOUT,
+        curl_options={
+            CurlOpt.PROTOCOLS_STR: "https",
+            CurlOpt.REDIR_PROTOCOLS_STR: "https",
+        },
     )
     resp.raise_for_status()
     return resp
