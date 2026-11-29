@@ -126,6 +126,17 @@ def downloads(clean_env):
 
 
 @pytest.fixture(autouse=True)
+def fresh_source_store(monkeypatch, tmp_path):
+    """Remembered episode sources live in this test's folder, never in ~/.aniworld."""
+    from aniworld.models.common import numbering
+
+    monkeypatch.setattr(
+        numbering, "_sources", numbering._SourceStore(tmp_path / "episode-sources.db")
+    )
+    numbering._read_episode_url.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def fresh_db(clean_env, monkeypatch, tmp_path):
     """A brand new database per test."""
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "aniworld.db")

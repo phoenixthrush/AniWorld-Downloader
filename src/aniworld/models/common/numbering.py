@@ -2,15 +2,18 @@
 
 import os
 import re
+import sqlite3
+import threading
 from collections import defaultdict
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import ffmpeg
 
-from ...config import is_sto_host, logger
+from ...config import ANIWORLD_CONFIG_DIR, is_sto_host, logger
 
 EPISODE_URL_PREFIX = "aniworld_episode_url="
 SEASON_EPISODE_NUMBERS_ENV = "ANIWORLD_SEASON_EPISODE_NUMBERS"
@@ -49,12 +52,88 @@ def episode_url_from_file(path):
     return _read_episode_url(path, stat.st_mtime_ns, stat.st_size)
 
 
+class _SourceStore:
+    """Source tags already read, kept across restarts in a small SQLite file.
+
+    Reading a tag runs ffprobe, which takes a noticeable moment per file on
+    slow storage. A row only answers while the file's mtime and size match.
+    Without a usable file the store stays empty and every tag is probed.
+    """
+
+    _MISSING = object()
+
+    def __init__(self, path):
+        self.path = path
+        self._lock = threading.Lock()
+        self._connection = None
+        self._unusable = False
+
+    def _connect(self):
+        if self._connection is None and not self._unusable:
+            try:
+                connection = sqlite3.connect(
+                    str(self.path), timeout=10, check_same_thread=False
+                )
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY,"
+                    " modified_ns INTEGER NOT NULL, size INTEGER NOT NULL, url TEXT)"
+                )
+                self._connection = connection
+            except sqlite3.Error as exc:
+                logger.debug(
+                    "Episode source store unavailable at %s: %s", self.path, exc
+                )
+                self._unusable = True
+        return self._connection
+
+    def get(self, path, modified_ns, size):
+        with self._lock:
+            connection = self._connect()
+            if connection is None:
+                return self._MISSING
+            try:
+                row = connection.execute(
+                    "SELECT url FROM sources WHERE path = ? AND modified_ns = ?"
+                    " AND size = ?",
+                    (str(path), modified_ns, size),
+                ).fetchone()
+            except sqlite3.Error:
+                return self._MISSING
+        return self._MISSING if row is None else row[0]
+
+    def put(self, path, modified_ns, size, url):
+        with self._lock:
+            connection = self._connect()
+            if connection is None:
+                return
+            try:
+                with connection:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?)",
+                        (str(path), modified_ns, size, url),
+                    )
+            except sqlite3.Error as exc:
+                logger.debug("Could not store the source of %s: %s", path, exc)
+
+
+_sources = _SourceStore(ANIWORLD_CONFIG_DIR / "episode-sources.db")
+
+
 @lru_cache(maxsize=2048)
-def _read_episode_url(path, _modified_ns, _size):
+def _read_episode_url(path, modified_ns, size):
+    stored = _sources.get(path, modified_ns, size)
+    if stored is not _SourceStore._MISSING:
+        return stored
     try:
         tags = ffmpeg.probe(path).get("format", {}).get("tags", {})
     except (ffmpeg.Error, OSError):
         return None
+    url = _source_from_tags(tags)
+    _sources.put(path, modified_ns, size, url)
+    return url
+
+
+def _source_from_tags(tags):
     for key, value in tags.items():
         if (
             key.lower() == "comment"
@@ -72,6 +151,18 @@ def _episode_identity(url):
         return None
     host = "serienstream" if is_sto_host(url) else parsed.hostname
     return host, parsed.path.rstrip("/")
+
+
+_SOURCE_READERS = 4
+
+
+def _read_sources(files):
+    """Source URL per file, probing uncached files a few at a time."""
+    files = list(dict.fromkeys(files))
+    if len(files) < 2:
+        return {file: episode_url_from_file(file) for file in files}
+    with ThreadPoolExecutor(_SOURCE_READERS) as pool:
+        return dict(zip(files, pool.map(episode_url_from_file, files)))
 
 
 def episode_file_matches_source(path, url):
@@ -102,17 +193,22 @@ def downloaded_episode_owners(
 
     owners = {}
     seasons = {season for season, _ in candidates}
-    for key in downloaded:
-        if key[0] not in seasons:
-            continue
+    keys = [key for key in downloaded if key[0] in seasons]
+    sources = (
+        _read_sources(
+            file
+            for key in keys
+            for file in (downloaded[key] if isinstance(downloaded, Mapping) else ())
+            if isinstance(file, Path)
+        )
+        if use_sources
+        else {}
+    )
+    for key in keys:
         urls = candidates.get(key, set())
         files = downloaded[key] if isinstance(downloaded, Mapping) else (key,)
         for file in files:
-            source = (
-                episode_url_from_file(file)
-                if use_sources and isinstance(file, Path)
-                else None
-            )
+            source = sources.get(file)
             if source:
                 url = identities.get(_episode_identity(source))
                 if url is not None:
