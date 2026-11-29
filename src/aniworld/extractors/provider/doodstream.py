@@ -57,12 +57,6 @@ def _doodstream_get(url, headers):
     return resp
 
 
-def _get_embed_page(embed_url, headers=None):
-    """Fetch the embed page and return its HTML and the URL after redirects."""
-    resp = _doodstream_get(embed_url, headers or _get_headers())
-    return resp.text, str(resp.url)
-
-
 def _get_pass_md5_url(embed_html, page_url):
     """Extract the pass_md5 URL from embed HTML, relative to the page it came from."""
     pass_md5_path = _extract_regex(
@@ -85,7 +79,8 @@ def get_direct_link_from_doodstream(embed_url):
         raise ValueError("Embed URL cannot be empty")
 
     logger.info(f"Extracting Doodstream direct link from: {embed_url}")
-    embed_html, page_url = _get_embed_page(embed_url, _get_headers(embed_url))
+    embed = _doodstream_get(embed_url, _get_headers(embed_url))
+    embed_html, page_url = embed.text, str(embed.url)
     pass_md5_url = _get_pass_md5_url(embed_html, page_url)
     token = _get_token(embed_html, page_url)
 

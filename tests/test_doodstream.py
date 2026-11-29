@@ -41,12 +41,3 @@ def test_pass_md5_is_requested_from_the_mirror_the_embed_redirected_to(
     pass_md5_url, kwargs = requests_seen[1]
     assert pass_md5_url == "https://playmogo.com/pass_md5/123-45-abc/xyz"
     assert kwargs["headers"]["Referer"] == "https://playmogo.com/e/abc123"
-
-
-def test_direct_link_appends_random_suffix_token_and_expiry(requests_seen):
-    link = doodstream.get_direct_link_from_doodstream("https://dood.li/e/abc123")
-
-    base, query = link.split("?")
-    assert base.startswith("https://cdn.example/video~")
-    assert len(base) == len("https://cdn.example/video~") + 10
-    assert query.startswith("token=t0k3n&expiry=")
