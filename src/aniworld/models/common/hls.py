@@ -351,8 +351,7 @@ class _ProgressTracker:
         self.done = 0
         self.bytes_written = 0
         self._common = _common()
-        self._rate = self._common.RateMeter()
-        self._rate.add(0)
+        self._rate = self._common.RateMeter(start_bytes=0)
         self._bandwidth = ""
 
     def advance(self, chunk_size):

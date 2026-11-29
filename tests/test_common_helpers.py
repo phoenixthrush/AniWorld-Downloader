@@ -9,6 +9,7 @@ import pytest
 from aniworld.models.aniworld_to.episode import AniworldEpisode
 from aniworld.models.common.common import (
     DownloadCancelled,
+    RateMeter,
     _finalize_resolution_naming,
     _parse_ffmpeg_time,
     _prepare_resolution_naming,
@@ -375,64 +376,55 @@ def test_versions_compare_numerically_not_alphabetically(lower, higher):
 # ---------------------------------------------------------------------------
 # Transfer rate
 # ---------------------------------------------------------------------------
-def test_bursty_segments_give_a_steady_rate():
-    from aniworld.models.common.common import RateMeter
+MB = 1024 * 1024
 
+
+def test_bursty_segments_give_a_steady_rate():
     rate = RateMeter(smooth=True)
-    mb = 1024 * 1024
     labels = []
     # A 4 MB segment every 2 s with progress lines every 0.5 s in between.
     for tick in range(41):
-        rate.add((tick // 4 + 1) * 4 * mb, now=tick * 0.5)
+        rate.add((tick // 4 + 1) * 4 * MB, now=tick * 0.5)
         labels.append(rate.label())
-    steady = {label for label in labels[24:]}
+    steady = set(labels[24:])
     assert steady <= {"1.8 MB/s", "1.9 MB/s", "2.0 MB/s", "2.1 MB/s", "2.2 MB/s"}
 
 
 def test_rate_needs_a_second_of_samples():
-    from aniworld.models.common.common import RateMeter
-
     rate = RateMeter(smooth=True)
     rate.add(0, now=0)
-    rate.add(5 * 1024 * 1024, now=0.5)
+    rate.add(5 * MB, now=0.5)
     assert rate.label() == ""
-    rate.add(5 * 1024 * 1024, now=1.0)
+    rate.add(5 * MB, now=1.0)
     assert rate.label() == "5.0 MB/s"
 
 
 def test_a_stalled_transfer_drops_to_zero():
-    from aniworld.models.common.common import RateMeter
-
     rate = RateMeter(smooth=True)
     for second in range(30):
-        rate.add(min(second, 5) * 1024 * 1024, now=second)
+        rate.add(min(second, 5) * MB, now=second)
     assert rate.label() == "0.0 MB/s"
 
 
 def test_the_live_rate_is_shown_unless_smoothing_is_on(monkeypatch):
-    from aniworld.models.common.common import RateMeter
-
     monkeypatch.delenv("ANIWORLD_SMOOTH_BANDWIDTH", raising=False)
-    mb = 1024 * 1024
     live = RateMeter()
-    for now, total in [(0, 0), (0.5, 4 * mb), (1.0, 4 * mb)]:
+    for now, total in [(0, 0), (0.5, 4 * MB), (1.0, 4 * MB)]:
         live.add(total, now=now)
     # A burst shows as such, and a quiet line keeps the last value on screen.
     assert live.label() == ""
-    live.add(8 * mb, now=1.5)
+    live.add(8 * MB, now=1.5)
     assert live.label() == "8.0 MB/s"
 
     monkeypatch.setenv("ANIWORLD_SMOOTH_BANDWIDTH", "1")
     smooth = RateMeter()
-    for now, total in [(0, 0), (0.5, 4 * mb), (1.0, 4 * mb), (1.5, 8 * mb)]:
+    for now, total in [(0, 0), (0.5, 4 * MB), (1.0, 4 * MB), (1.5, 8 * MB)]:
         smooth.add(total, now=now)
     assert smooth.label() == "5.3 MB/s"
 
 
 def test_samples_at_the_same_moment_show_no_rate():
-    from aniworld.models.common.common import RateMeter
-
     rate = RateMeter(smooth=False)
     rate.add(0, now=1.0)
-    rate.add(4 * 1024 * 1024, now=1.0)
+    rate.add(4 * MB, now=1.0)
     assert rate.label() == ""
