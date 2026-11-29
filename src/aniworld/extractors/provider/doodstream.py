@@ -64,6 +64,18 @@ def _doodstream_get(url, headers):
     return resp
 
 
+def _raise_for_unplayable_page(embed_html, page_url):
+    """Name the two pages without a player instead of a missing pass_md5 link."""
+    title = re.search(r"<title>(.*?)</title>", embed_html, re.DOTALL | re.IGNORECASE)
+    if title and title.group(1).strip().lower().startswith("video not found"):
+        raise ValueError(f"Doodstream video was deleted: {page_url}")
+    if "captcha-player" in embed_html and "/pass_md5/" not in embed_html:
+        raise ValueError(
+            "Doodstream asks for a captcha after too many requests, "
+            f"try again later: {page_url}"
+        )
+
+
 def _get_pass_md5_url(embed_html, page_url):
     """Extract the pass_md5 URL from embed HTML, relative to the page it came from."""
     pass_md5_path = _extract_regex(
@@ -88,6 +100,7 @@ def get_direct_link_from_doodstream(embed_url):
     logger.info(f"Extracting Doodstream direct link from: {embed_url}")
     embed = _doodstream_get(embed_url, _get_headers(embed_url))
     embed_html, page_url = embed.text, str(embed.url)
+    _raise_for_unplayable_page(embed_html, page_url)
     pass_md5_url = _get_pass_md5_url(embed_html, page_url)
     token = _get_token(embed_html, page_url)
 
