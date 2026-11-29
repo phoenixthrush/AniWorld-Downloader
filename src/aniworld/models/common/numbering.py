@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -61,19 +62,21 @@ class _SourceStore:
     """
 
     _MISSING = object()
+    _RETRY_SECONDS = 60
 
     def __init__(self, path):
         self.path = path
         self._lock = threading.Lock()
         self._connection = None
-        self._unusable = False
+        self._retry_at = 0.0
 
     def _connect(self):
-        if self._connection is None and not self._unusable:
+        if self._connection is None and time.monotonic() >= self._retry_at:
             try:
                 connection = sqlite3.connect(
-                    str(self.path), timeout=10, check_same_thread=False
+                    str(self.path), timeout=2, check_same_thread=False
                 )
+                connection.execute("PRAGMA journal_mode=WAL")
                 connection.execute(
                     "CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY,"
                     " modified_ns INTEGER NOT NULL, size INTEGER NOT NULL, url TEXT)"
@@ -83,7 +86,7 @@ class _SourceStore:
                 logger.debug(
                     "Episode source store unavailable at %s: %s", self.path, exc
                 )
-                self._unusable = True
+                self._retry_at = time.monotonic() + self._RETRY_SECONDS
         return self._connection
 
     def get(self, path, modified_ns, size):
@@ -193,20 +196,23 @@ def downloaded_episode_owners(
 
     owners = {}
     seasons = {season for season, _ in candidates}
-    keys = [key for key in downloaded if key[0] in seasons]
+    files_by_key = {
+        key: list(downloaded[key]) if isinstance(downloaded, Mapping) else [key]
+        for key in downloaded
+        if key[0] in seasons
+    }
     sources = (
         _read_sources(
             file
-            for key in keys
-            for file in (downloaded[key] if isinstance(downloaded, Mapping) else ())
+            for files in files_by_key.values()
+            for file in files
             if isinstance(file, Path)
         )
         if use_sources
         else {}
     )
-    for key in keys:
+    for key, files in files_by_key.items():
         urls = candidates.get(key, set())
-        files = downloaded[key] if isinstance(downloaded, Mapping) else (key,)
         for file in files:
             source = sources.get(file)
             if source:
