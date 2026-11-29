@@ -61,7 +61,6 @@ class _SourceStore:
     Without a usable file the store stays empty and every tag is probed.
     """
 
-    _MISSING = object()
     _RETRY_SECONDS = 60
 
     def __init__(self, path):
@@ -77,6 +76,8 @@ class _SourceStore:
                     str(self.path), timeout=2, check_same_thread=False
                 )
                 connection.execute("PRAGMA journal_mode=WAL")
+                # Losing the last rows on a power cut only means probing again
+                connection.execute("PRAGMA synchronous=NORMAL")
                 connection.execute(
                     "CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY,"
                     " modified_ns INTEGER NOT NULL, size INTEGER NOT NULL, url TEXT)"
@@ -89,34 +90,30 @@ class _SourceStore:
                 self._retry_at = time.monotonic() + self._RETRY_SECONDS
         return self._connection
 
-    def get(self, path, modified_ns, size):
+    def _execute(self, sql, params):
         with self._lock:
             connection = self._connect()
             if connection is None:
-                return self._MISSING
-            try:
-                row = connection.execute(
-                    "SELECT url FROM sources WHERE path = ? AND modified_ns = ?"
-                    " AND size = ?",
-                    (str(path), modified_ns, size),
-                ).fetchone()
-            except sqlite3.Error:
-                return self._MISSING
-        return self._MISSING if row is None else row[0]
-
-    def put(self, path, modified_ns, size, url):
-        with self._lock:
-            connection = self._connect()
-            if connection is None:
-                return
+                return None
             try:
                 with connection:
-                    connection.execute(
-                        "INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?)",
-                        (str(path), modified_ns, size, url),
-                    )
+                    return connection.execute(sql, params).fetchone()
             except sqlite3.Error as exc:
-                logger.debug("Could not store the source of %s: %s", path, exc)
+                logger.debug("Episode source store failed for %s: %s", params[0], exc)
+                return None
+
+    def get(self, path, modified_ns, size):
+        """The stored row, ``(url,)`` with url None for an untagged file, or None."""
+        return self._execute(
+            "SELECT url FROM sources WHERE path = ? AND modified_ns = ? AND size = ?",
+            (str(path), modified_ns, size),
+        )
+
+    def put(self, path, modified_ns, size, url):
+        self._execute(
+            "INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?)",
+            (str(path), modified_ns, size, url),
+        )
 
 
 _sources = _SourceStore(ANIWORLD_CONFIG_DIR / "episode-sources.db")
@@ -124,9 +121,9 @@ _sources = _SourceStore(ANIWORLD_CONFIG_DIR / "episode-sources.db")
 
 @lru_cache(maxsize=2048)
 def _read_episode_url(path, modified_ns, size):
-    stored = _sources.get(path, modified_ns, size)
-    if stored is not _SourceStore._MISSING:
-        return stored
+    row = _sources.get(path, modified_ns, size)
+    if row is not None:
+        return row[0]
     try:
         tags = ffmpeg.probe(path).get("format", {}).get("tags", {})
     except (ffmpeg.Error, OSError):
@@ -157,15 +154,20 @@ def _episode_identity(url):
 
 
 _SOURCE_READERS = 4
+_reader_pool = None
+_reader_pool_lock = threading.Lock()
 
 
 def _read_sources(files):
     """Source URL per file, probing uncached files a few at a time."""
+    global _reader_pool
+    with _reader_pool_lock:
+        if _reader_pool is None:
+            _reader_pool = ThreadPoolExecutor(
+                _SOURCE_READERS, thread_name_prefix="episode-source"
+            )
     files = list(dict.fromkeys(files))
-    if len(files) < 2:
-        return {file: episode_url_from_file(file) for file in files}
-    with ThreadPoolExecutor(_SOURCE_READERS) as pool:
-        return dict(zip(files, pool.map(episode_url_from_file, files)))
+    return dict(zip(files, _reader_pool.map(episode_url_from_file, files)))
 
 
 def episode_file_matches_source(path, url):
@@ -201,16 +203,8 @@ def downloaded_episode_owners(
         for key in downloaded
         if key[0] in seasons
     }
-    sources = (
-        _read_sources(
-            file
-            for files in files_by_key.values()
-            for file in files
-            if isinstance(file, Path)
-        )
-        if use_sources
-        else {}
-    )
+    paths = [f for files in files_by_key.values() for f in files if isinstance(f, Path)]
+    sources = _read_sources(paths) if use_sources and paths else {}
     for key, files in files_by_key.items():
         urls = candidates.get(key, set())
         for file in files:

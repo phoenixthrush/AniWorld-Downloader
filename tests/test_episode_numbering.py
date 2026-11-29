@@ -927,60 +927,62 @@ def _tagged(url):
     return {"format": {"tags": tags}}
 
 
-def _restart(tmp_path):
+@pytest.fixture
+def video(tmp_path):
+    file = tmp_path / "episode.mkv"
+    file.write_bytes(b"video")
+    return file
+
+
+def _probe(monkeypatch, **mock):
+    probe = Mock(**mock)
+    monkeypatch.setattr(numbering.ffmpeg, "probe", probe)
+    return probe
+
+
+def _restart(monkeypatch, tmp_path):
     """A new process: empty in-memory cache, same store file on disk."""
     numbering._read_episode_url.cache_clear()
-    return numbering._SourceStore(tmp_path / "episode-sources.db")
+    monkeypatch.setattr(
+        numbering, "_sources", numbering._SourceStore(tmp_path / "episode-sources.db")
+    )
 
 
 @pytest.mark.parametrize("url", [SOURCE, None], ids=["tagged", "untagged"])
-def test_read_sources_survive_a_restart(tmp_path, monkeypatch, url):
-    file = tmp_path / "episode.mkv"
-    file.write_bytes(b"video")
-    probe = Mock(return_value=_tagged(url))
-    monkeypatch.setattr("aniworld.models.common.numbering.ffmpeg.probe", probe)
-    assert episode_url_from_file(file) == url
-    monkeypatch.setattr(numbering, "_sources", _restart(tmp_path))
-    assert episode_url_from_file(file) == url
+def test_read_sources_survive_a_restart(tmp_path, monkeypatch, video, url):
+    probe = _probe(monkeypatch, return_value=_tagged(url))
+    assert episode_url_from_file(video) == url
+    _restart(monkeypatch, tmp_path)
+    assert episode_url_from_file(video) == url
     assert probe.call_count == 1
 
 
-def test_a_changed_file_is_probed_again_after_a_restart(tmp_path, monkeypatch):
-    file = tmp_path / "episode.mkv"
-    file.write_bytes(b"video")
+def test_a_changed_file_is_probed_again_after_a_restart(tmp_path, monkeypatch, video):
     other = SOURCE.replace("episode-1", "episode-2")
-    probe = Mock(side_effect=[_tagged(SOURCE), _tagged(other)])
-    monkeypatch.setattr("aniworld.models.common.numbering.ffmpeg.probe", probe)
-    assert episode_url_from_file(file) == SOURCE
-    file.write_bytes(b"replaced video")
-    monkeypatch.setattr(numbering, "_sources", _restart(tmp_path))
-    assert episode_url_from_file(file) == other
+    probe = _probe(monkeypatch, side_effect=[_tagged(SOURCE), _tagged(other)])
+    assert episode_url_from_file(video) == SOURCE
+    video.write_bytes(b"replaced video")
+    _restart(monkeypatch, tmp_path)
+    assert episode_url_from_file(video) == other
     assert probe.call_count == 2
 
 
-def test_a_failed_probe_is_not_remembered(tmp_path, monkeypatch):
-    file = tmp_path / "episode.mkv"
-    file.write_bytes(b"video")
-    probe = Mock(side_effect=[ffmpeg.Error("ffprobe", b"", b"busy"), _tagged(SOURCE)])
-    monkeypatch.setattr("aniworld.models.common.numbering.ffmpeg.probe", probe)
-    assert episode_url_from_file(file) is None
-    monkeypatch.setattr(numbering, "_sources", _restart(tmp_path))
-    assert episode_url_from_file(file) == SOURCE
+def test_a_failed_probe_is_not_remembered(tmp_path, monkeypatch, video):
+    busy = ffmpeg.Error("ffprobe", b"", b"busy")
+    _probe(monkeypatch, side_effect=[busy, _tagged(SOURCE)])
+    assert episode_url_from_file(video) is None
+    _restart(monkeypatch, tmp_path)
+    assert episode_url_from_file(video) == SOURCE
 
 
-def test_sources_are_still_read_without_a_usable_store(tmp_path, monkeypatch):
-    file = tmp_path / "episode.mkv"
-    file.write_bytes(b"video")
+def test_sources_are_still_read_without_a_usable_store(tmp_path, monkeypatch, video):
     blocked = tmp_path / "not-a-folder"
     blocked.write_text("")
     monkeypatch.setattr(
         numbering, "_sources", numbering._SourceStore(blocked / "episode-sources.db")
     )
-    monkeypatch.setattr(
-        "aniworld.models.common.numbering.ffmpeg.probe",
-        Mock(return_value=_tagged(SOURCE)),
-    )
-    assert episode_url_from_file(file) == SOURCE
+    _probe(monkeypatch, return_value=_tagged(SOURCE))
+    assert episode_url_from_file(video) == SOURCE
 
 
 def test_each_file_of_a_season_is_read_once(model, tmp_path, monkeypatch):
