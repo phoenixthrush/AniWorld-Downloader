@@ -8,6 +8,7 @@ import time
 from collections import defaultdict
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -18,6 +19,7 @@ from ...config import ANIWORLD_CONFIG_DIR, is_sto_host, logger
 
 EPISODE_URL_PREFIX = "aniworld_episode_url="
 SEASON_EPISODE_NUMBERS_ENV = "ANIWORLD_SEASON_EPISODE_NUMBERS"
+_UNREADABLE_SOURCE = object()
 
 _EPISODE_MARKER = re.compile(
     r"\[\s*(?:JP\s+)?Episode\s+([0-9]+)\s*\]|^\s*(?:JP\s+)?Episode\s+([0-9]+)\s*$",
@@ -45,19 +47,32 @@ def episode_number_from_title(title):
 
 def episode_url_from_file(path):
     """Read source metadata again only when the local file changes."""
+    source = _episode_source(path)
+    return None if source is _UNREADABLE_SOURCE else source
+
+
+def _file_signature(path):
+    stat = path.stat()
+    return (
+        f"{stat.st_dev}:{stat.st_ino}:{stat.st_ctime_ns}:"
+        f"{stat.st_mtime_ns}:{stat.st_size}"
+    )
+
+
+def _episode_source(path):
     path = Path(path)
     try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return _read_episode_url(path, stat.st_mtime_ns, stat.st_size)
+        return _read_episode_url(path, _file_signature(path))
+    except (ffmpeg.Error, OSError):
+        # The next read can retry a failed probe even if the file has not changed.
+        return _UNREADABLE_SOURCE
 
 
 class _SourceStore:
     """Source tags already read, kept across restarts in a small SQLite file.
 
     Reading a tag runs ffprobe, which takes a noticeable moment per file on
-    slow storage. A row only answers while the file's mtime and size match.
+    slow storage. A row only answers while the file identity and stat data match.
     Without a usable file the store stays empty and every tag is probed.
     """
 
@@ -71,48 +86,50 @@ class _SourceStore:
 
     def _connect(self):
         if self._connection is None and time.monotonic() >= self._retry_at:
-            try:
-                connection = sqlite3.connect(
-                    str(self.path), timeout=2, check_same_thread=False
-                )
-                connection.execute("PRAGMA journal_mode=WAL")
-                # Losing the last rows on a power cut only means probing again
-                connection.execute("PRAGMA synchronous=NORMAL")
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY,"
-                    " modified_ns INTEGER NOT NULL, size INTEGER NOT NULL, url TEXT)"
-                )
-                self._connection = connection
-            except sqlite3.Error as exc:
-                logger.debug(
-                    "Episode source store unavailable at %s: %s", self.path, exc
-                )
-                self._retry_at = time.monotonic() + self._RETRY_SECONDS
+            # This cache is optional, so contention should fall back quickly.
+            self._connection = sqlite3.connect(
+                self.path, timeout=0.1, check_same_thread=False
+            )
+            self._connection.execute("PRAGMA journal_mode=WAL")
+            # Losing the last rows on a power cut only means probing again.
+            self._connection.execute("PRAGMA synchronous=NORMAL")
+            # The earlier cache did not record file identity.
+            self._connection.execute(
+                "CREATE TABLE IF NOT EXISTS sources_v2 (path BLOB PRIMARY KEY,"
+                " signature TEXT NOT NULL, url TEXT)"
+            )
         return self._connection
 
     def _execute(self, sql, params):
         with self._lock:
-            connection = self._connect()
-            if connection is None:
-                return None
             try:
+                connection = self._connect()
+                if connection is None:
+                    return None
                 with connection:
                     return connection.execute(sql, params).fetchone()
             except sqlite3.Error as exc:
-                logger.debug("Episode source store failed for %s: %s", params[0], exc)
+                self._retry_at = time.monotonic() + self._RETRY_SECONDS
+                connection, self._connection = self._connection, None
+                if connection is not None:
+                    with suppress(sqlite3.Error):
+                        connection.close()
+                logger.debug(
+                    "Episode source store unavailable at %s: %s", self.path, exc
+                )
                 return None
 
-    def get(self, path, modified_ns, size):
+    def get(self, path, signature):
         """The stored row, ``(url,)`` with url None for an untagged file, or None."""
         return self._execute(
-            "SELECT url FROM sources WHERE path = ? AND modified_ns = ? AND size = ?",
-            (str(path), modified_ns, size),
+            "SELECT url FROM sources_v2 WHERE path = ? AND signature = ?",
+            (os.fsencode(path), signature),
         )
 
-    def put(self, path, modified_ns, size, url):
+    def put(self, path, signature, url):
         self._execute(
-            "INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?)",
-            (str(path), modified_ns, size, url),
+            "INSERT OR REPLACE INTO sources_v2 VALUES (?, ?, ?)",
+            (os.fsencode(path), signature, url),
         )
 
 
@@ -120,16 +137,15 @@ _sources = _SourceStore(ANIWORLD_CONFIG_DIR / "episode-sources.db")
 
 
 @lru_cache(maxsize=2048)
-def _read_episode_url(path, modified_ns, size):
-    row = _sources.get(path, modified_ns, size)
+def _read_episode_url(path, signature):
+    row = _sources.get(path, signature)
     if row is not None:
         return row[0]
-    try:
-        tags = ffmpeg.probe(path).get("format", {}).get("tags", {})
-    except (ffmpeg.Error, OSError):
-        return None
+    tags = ffmpeg.probe(path).get("format", {}).get("tags", {})
+    if _file_signature(path) != signature:
+        raise OSError("Episode file changed while reading its source metadata")
     url = _source_from_tags(tags)
-    _sources.put(path, modified_ns, size, url)
+    _sources.put(path, signature, url)
     return url
 
 
@@ -167,7 +183,7 @@ def _read_sources(files):
                 _SOURCE_READERS, thread_name_prefix="episode-source"
             )
     files = list(dict.fromkeys(files))
-    return dict(zip(files, _reader_pool.map(episode_url_from_file, files)))
+    return dict(zip(files, _reader_pool.map(_episode_source, files)))
 
 
 def episode_file_matches_source(path, url):
@@ -209,7 +225,11 @@ def downloaded_episode_owners(
         urls = candidates.get(key, set())
         for file in files:
             source = sources.get(file)
-            if source:
+            if source is _UNREADABLE_SOURCE:
+                # Filename fallback is safe for writes only after a successful probe.
+                if strict:
+                    continue
+            elif source:
                 url = identities.get(_episode_identity(source))
                 if url is not None:
                     owners[file] = url

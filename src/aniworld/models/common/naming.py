@@ -95,7 +95,9 @@ def existing_numbered_episode_path(episode):
         if candidate.is_file() and episode_file_matches_source(candidate, episode.url):
             return candidate_base, candidate
     if any(number == preferred for number, _, _ in existing):
-        raise ValueError(f"Episode path belongs to a different episode: {path}")
+        raise ValueError(
+            f"Episode path belongs to a different episode or could not be verified: {path}"
+        )
     return base, path
 
 
