@@ -33,18 +33,6 @@ def _response(url, text):
     return SimpleNamespace(url=url, text=text, raise_for_status=lambda: None)
 
 
-def test_doodstream_requests_use_chrome_tls_with_verification_and_timeout(
-    requests_seen,
-):
-    doodstream.get_direct_link_from_doodstream("https://dood.li/e/abc123")
-
-    assert len(requests_seen) == 2
-    for _url, kwargs in requests_seen:
-        assert kwargs["impersonate"] == "chrome"
-        assert kwargs["timeout"] == doodstream.REQUEST_TIMEOUT
-        assert kwargs.get("verify", True) is True
-
-
 def test_pass_md5_is_requested_from_the_mirror_the_embed_redirected_to(
     requests_seen,
 ):

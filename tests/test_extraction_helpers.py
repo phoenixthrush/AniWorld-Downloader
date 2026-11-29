@@ -262,6 +262,7 @@ def test_doodstream_requests_verify_tls_and_time_out(monkeypatch):
     assert "token=tok123" in link
     assert len(calls) == 2
     for kwargs in calls:
+        assert kwargs["impersonate"] == "chrome"
         assert kwargs.get("verify", True) is True
         assert kwargs["timeout"]
 

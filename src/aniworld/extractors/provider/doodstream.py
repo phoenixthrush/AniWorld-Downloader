@@ -71,9 +71,9 @@ def _get_pass_md5_url(embed_html, page_url):
     return urljoin(page_url, pass_md5_path)
 
 
-def _get_token(embed_html, embed_url):
+def _get_token(embed_html, page_url):
     """Extract the token from embed HTML."""
-    return _extract_regex(TOKEN_PATTERN, embed_html, "token", embed_url)
+    return _extract_regex(TOKEN_PATTERN, embed_html, "token", page_url)
 
 
 # -----------------------------
