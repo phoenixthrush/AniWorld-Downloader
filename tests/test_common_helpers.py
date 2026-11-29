@@ -378,7 +378,7 @@ def test_versions_compare_numerically_not_alphabetically(lower, higher):
 def test_bursty_segments_give_a_steady_rate():
     from aniworld.models.common.common import RateMeter
 
-    rate = RateMeter(window=10)
+    rate = RateMeter(smooth=True)
     mb = 1024 * 1024
     labels = []
     # A 4 MB segment every 2 s with progress lines every 0.5 s in between.
@@ -392,7 +392,7 @@ def test_bursty_segments_give_a_steady_rate():
 def test_rate_needs_a_second_of_samples():
     from aniworld.models.common.common import RateMeter
 
-    rate = RateMeter(window=10)
+    rate = RateMeter(smooth=True)
     rate.add(0, now=0)
     rate.add(5 * 1024 * 1024, now=0.5)
     assert rate.label() == ""
@@ -403,7 +403,7 @@ def test_rate_needs_a_second_of_samples():
 def test_a_stalled_transfer_drops_to_zero():
     from aniworld.models.common.common import RateMeter
 
-    rate = RateMeter(window=10)
+    rate = RateMeter(smooth=True)
     for second in range(30):
         rate.add(min(second, 5) * 1024 * 1024, now=second)
     assert rate.label() == "0.0 MB/s"
@@ -427,3 +427,12 @@ def test_the_live_rate_is_shown_unless_smoothing_is_on(monkeypatch):
     for now, total in [(0, 0), (0.5, 4 * mb), (1.0, 4 * mb), (1.5, 8 * mb)]:
         smooth.add(total, now=now)
     assert smooth.label() == "5.3 MB/s"
+
+
+def test_samples_at_the_same_moment_show_no_rate():
+    from aniworld.models.common.common import RateMeter
+
+    rate = RateMeter(smooth=False)
+    rate.add(0, now=1.0)
+    rate.add(4 * 1024 * 1024, now=1.0)
+    assert rate.label() == ""
