@@ -1,8 +1,12 @@
 """Title numbering stays consistent across naming, browsing and AutoSync."""
 
+import os
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import ffmpeg
 import pytest
 
 from aniworld import aniskip
@@ -14,7 +18,7 @@ from aniworld.models import (
     SerienstreamSeason,
     SerienstreamSeries,
 )
-from aniworld.models.common import common
+from aniworld.models.common import common, numbering
 from aniworld.models.common.batch import run_each
 from aniworld.models.common.numbering import (
     EPISODE_URL_PREFIX,
@@ -43,6 +47,12 @@ def download_platform(request, monkeypatch):
     monkeypatch.setattr(
         common.DependencyManager, "fetch_binary", lambda self, name: name
     )
+
+
+@pytest.fixture
+def untagged_downloads(monkeypatch):
+    """Treat placeholder files in path tests as valid containers without a tag."""
+    monkeypatch.setattr(numbering, "_episode_source", lambda path: None)
 
 
 def make_episode(
@@ -201,6 +211,7 @@ def test_new_paths_keep_the_season(model, tmp_path, monkeypatch):
         ),
     ],
 )
+@pytest.mark.usefixtures("untagged_downloads")
 def test_existing_seasonal_path_is_reused(
     model, tmp_path, monkeypatch, template, legacy
 ):
@@ -219,6 +230,7 @@ def test_existing_seasonal_path_is_reused(
     assert "062" in episode._episode_path.name
 
 
+@pytest.mark.usefixtures("untagged_downloads")
 def test_current_path_wins_if_both_names_exist(model, tmp_path, monkeypatch):
     monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
     old = tmp_path / "Example S02E001.mkv"
@@ -246,7 +258,8 @@ def test_literal_percent_folders_require_matching_source(
         "untagged": None,
     }
     monkeypatch.setattr(
-        "aniworld.models.common.numbering.episode_url_from_file",
+        numbering,
+        "_episode_source",
         lambda path: sources[source],
     )
     expected = (
@@ -266,6 +279,7 @@ def test_opt_in_names_new_downloads_by_season(model, tmp_path, monkeypatch, titl
     assert episode.season_episode_number == 1
 
 
+@pytest.mark.usefixtures("untagged_downloads")
 def test_opt_in_reuses_a_title_numbered_download(model, tmp_path, monkeypatch):
     monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
     monkeypatch.setenv("ANIWORLD_SEASON_EPISODE_NUMBERS", "1")
@@ -289,6 +303,7 @@ def test_opt_in_autosync_still_recognises_both_numbers(
 
 
 @pytest.mark.parametrize("folder", ["", "%title%/"])
+@pytest.mark.usefixtures("untagged_downloads")
 def test_resolution_naming_finds_a_seasonal_file(model, tmp_path, monkeypatch, folder):
     monkeypatch.setenv(
         "ANIWORLD_NAMING_TEMPLATE",
@@ -301,13 +316,15 @@ def test_resolution_naming_finds_a_seasonal_file(model, tmp_path, monkeypatch, f
     episode = make_episode(model, tmp_path)
     if folder:
         monkeypatch.setattr(
-            "aniworld.models.common.numbering.episode_url_from_file",
+            numbering,
+            "_episode_source",
             lambda path: episode.url,
         )
     common._prepare_resolution_naming(episode)
     assert episode._episode_path == old
 
 
+@pytest.mark.usefixtures("untagged_downloads")
 def test_downloading_complete_legacy_file_skips_stream_extraction(
     model, tmp_path, monkeypatch, download_platform
 ):
@@ -392,6 +409,7 @@ def test_read_only_checks_read_an_ambiguous_untagged_file_as_seasonal(model, tmp
     assert not episode_is_downloaded(episodes[0], have)
 
 
+@pytest.mark.usefixtures("untagged_downloads")
 def test_a_conflicting_old_filename_is_not_overwritten(model, tmp_path, monkeypatch):
     monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
     season = SimpleNamespace(season_number=2)
@@ -520,7 +538,8 @@ def test_language_and_library_copies_resolve_their_numbering_independently(
         file = episode_file("Example", 2, n, base=other / "english-dub")
         sources[file] = episodes[n - 2].url
     monkeypatch.setattr(
-        "aniworld.models.common.numbering.episode_url_from_file",
+        numbering,
+        "_episode_source",
         lambda path: sources[path],
     )
     assert media.downloaded_episode_urls(episodes[0].series, episodes) == {
@@ -559,6 +578,7 @@ def test_two_digit_legacy_names_can_still_be_deleted(episode_file):
 
 
 @pytest.mark.parametrize("number", [1, 62])
+@pytest.mark.usefixtures("untagged_downloads")
 def test_two_digit_existing_paths_are_reused(model, tmp_path, monkeypatch, number):
     monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
     old = tmp_path / f"Example S02E{number:02d}.mkv"
@@ -566,6 +586,7 @@ def test_two_digit_existing_paths_are_reused(model, tmp_path, monkeypatch, numbe
     assert make_episode(model, tmp_path)._episode_path == old
 
 
+@pytest.mark.usefixtures("untagged_downloads")
 def test_episode_detection_probes_the_existing_seasonal_path(
     model, tmp_path, monkeypatch
 ):
@@ -616,9 +637,7 @@ def test_source_metadata_disambiguates_overlapping_names(model, tmp_path, monkey
     file = tmp_path / "Example S02E002.mkv"
     file.touch()
     source = first.url.replace("serienstream.to", "s.to")
-    monkeypatch.setattr(
-        "aniworld.models.common.numbering.episode_url_from_file", lambda path: source
-    )
+    monkeypatch.setattr(numbering, "_episode_source", lambda path: source)
     have = media.episode_files_in_folder(tmp_path)
     assert autosync._missing_episodes(SimpleNamespace(seasons=[season]), have) == [
         second.url
@@ -637,9 +656,7 @@ def test_an_unchanged_number_cannot_reuse_another_episodes_file(
     season.episodes = [first, second]
     file = tmp_path / "Example S02E002.mkv"
     file.write_bytes(b"first episode")
-    monkeypatch.setattr(
-        "aniworld.models.common.numbering.episode_url_from_file", lambda path: first.url
-    )
+    monkeypatch.setattr(numbering, "_episode_source", lambda path: first.url)
     with pytest.raises(ValueError, match="belongs to a different episode"):
         _ = second._episode_path
     assert file.read_bytes() == b"first episode"
@@ -665,6 +682,7 @@ def test_full_download_records_its_source_episode(
     assert episode._episode_path.read_bytes() == b"downloaded video"
 
 
+@pytest.mark.usefixtures("untagged_downloads")
 def test_adding_audio_to_a_legacy_file_keeps_its_path_and_records_source(
     model, tmp_path, monkeypatch, download_platform
 ):
@@ -699,6 +717,7 @@ def test_adding_audio_to_a_legacy_file_keeps_its_path_and_records_source(
 
 @pytest.mark.parametrize("padding", [2, 3])
 @pytest.mark.parametrize("folder", ["", "%title%/"])
+@pytest.mark.usefixtures("untagged_downloads")
 def test_resolution_finalization_keeps_existing_seasonal_number(
     model, tmp_path, monkeypatch, padding, folder
 ):
@@ -712,7 +731,8 @@ def test_resolution_finalization_keeps_existing_seasonal_number(
     episode = make_episode(model, tmp_path)
     if folder:
         monkeypatch.setattr(
-            "aniworld.models.common.numbering.episode_url_from_file",
+            numbering,
+            "_episode_source",
             lambda path: episode.url,
         )
     monkeypatch.setattr(common, "_read_container_resolution", lambda path: "720p")
@@ -741,6 +761,7 @@ def test_serienstream_counts_relative_and_absolute_links_once():
     assert season.episode_count == len(season.episodes) == 1
 
 
+@pytest.mark.usefixtures("untagged_downloads")
 def test_changing_destination_invalidates_download_detection(
     model, tmp_path, monkeypatch
 ):
@@ -792,7 +813,8 @@ def test_numbering_layouts_match_the_actual_source_episodes(
             files.setdefault((2, number), []).append(path)
             sources[path] = episode.url
     monkeypatch.setattr(
-        "aniworld.models.common.numbering.episode_url_from_file",
+        numbering,
+        "_episode_source",
         lambda path: None if layout == "untagged" else sources[path],
     )
     if layout == "untagged" and offset in (1, 2):
@@ -853,9 +875,7 @@ def test_recorded_source_takes_precedence_over_a_different_filename_number(
     )
     season.episodes = [first, second]
     file = tmp_path / "Example S02E063.mkv"
-    monkeypatch.setattr(
-        "aniworld.models.common.numbering.episode_url_from_file", lambda path: first.url
-    )
+    monkeypatch.setattr(numbering, "_episode_source", lambda path: first.url)
     have = {(2, 63): [file]}
     assert downloaded_episode_owners([first, second], have) == {file: first.url}
     assert episode_is_downloaded(first, have)
@@ -880,7 +900,8 @@ def test_another_backend_cannot_claim_a_tagged_bleach_file(tmp_path, monkeypatch
     ]
     file = tmp_path / "Bleach S02E021.mkv"
     monkeypatch.setattr(
-        "aniworld.models.common.numbering.episode_url_from_file",
+        numbering,
+        "_episode_source",
         lambda path: "https://aniworld.to/anime/stream/bleach/staffel-2/episode-1",
     )
     assert downloaded_episode_owners(episodes, {(2, 21): [file]}) == {}
@@ -916,6 +937,185 @@ def test_source_metadata_cache_follows_file_changes(tmp_path, monkeypatch):
     file.write_bytes(b"updated video")
     assert episode_url_from_file(file).endswith("episode-2")
     assert probe.call_count == 2
+
+
+SOURCE = "https://aniworld.to/anime/stream/example/staffel-1/episode-1"
+
+
+def _tagged(url):
+    tags = {"comment": EPISODE_URL_PREFIX + url} if url else {}
+    return {"format": {"tags": tags}}
+
+
+@pytest.fixture
+def video(tmp_path):
+    file = tmp_path / "episode.mkv"
+    file.write_bytes(b"video")
+    return file
+
+
+def _probe(monkeypatch, **mock):
+    probe = Mock(**mock)
+    monkeypatch.setattr(numbering.ffmpeg, "probe", probe)
+    return probe
+
+
+def _restart(monkeypatch, tmp_path):
+    """A new process: empty in-memory cache, same store file on disk."""
+    numbering._read_episode_url.cache_clear()
+    monkeypatch.setattr(
+        numbering, "_sources", numbering._SourceStore(tmp_path / "episode-sources.db")
+    )
+
+
+@pytest.mark.parametrize("url", [SOURCE, None], ids=["tagged", "untagged"])
+def test_read_sources_survive_a_restart(tmp_path, monkeypatch, video, url):
+    probe = _probe(monkeypatch, return_value=_tagged(url))
+    assert episode_url_from_file(video) == url
+    _restart(monkeypatch, tmp_path)
+    assert episode_url_from_file(video) == url
+    assert probe.call_count == 1
+
+
+def test_a_changed_file_is_probed_again_after_a_restart(tmp_path, monkeypatch, video):
+    other = SOURCE.replace("episode-1", "episode-2")
+    probe = _probe(monkeypatch, side_effect=[_tagged(SOURCE), _tagged(other)])
+    assert episode_url_from_file(video) == SOURCE
+    video.write_bytes(b"replaced video")
+    _restart(monkeypatch, tmp_path)
+    assert episode_url_from_file(video) == other
+    assert probe.call_count == 2
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_replacement_with_the_same_size_and_mtime_is_probed(
+    tmp_path, monkeypatch, video, restart
+):
+    other = SOURCE.replace("episode-1", "episode-2")
+    probe = _probe(monkeypatch, side_effect=[_tagged(SOURCE), _tagged(other)])
+    assert episode_url_from_file(video) == SOURCE
+
+    before = video.stat()
+    replacement = tmp_path / "replacement.mkv"
+    replacement.write_bytes(b"other")
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    replacement.replace(video)
+    after = video.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    if restart:
+        _restart(monkeypatch, tmp_path)
+
+    assert episode_url_from_file(video) == other
+    assert probe.call_count == 2
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_failed_probe_is_not_remembered(tmp_path, monkeypatch, video, restart):
+    busy = ffmpeg.Error("ffprobe", b"", b"busy")
+    probe = _probe(monkeypatch, side_effect=[busy, _tagged(SOURCE)])
+    assert episode_url_from_file(video) is None
+    if restart:
+        _restart(monkeypatch, tmp_path)
+    assert episode_url_from_file(video) == SOURCE
+    assert probe.call_count == 2
+
+
+def test_a_file_replaced_during_probe_is_read_again(tmp_path, monkeypatch, video):
+    other = SOURCE.replace("episode-1", "episode-2")
+    replacement = tmp_path / "replacement.mkv"
+    replacement.write_bytes(b"other")
+
+    def probe(path):
+        if replacement.exists():
+            replacement.replace(path)
+            return _tagged(SOURCE)
+        return _tagged(other)
+
+    monkeypatch.setattr(numbering.ffmpeg, "probe", probe)
+    assert episode_url_from_file(video) is None
+    assert episode_url_from_file(video) == other
+
+
+def test_download_path_refuses_to_reuse_a_file_whose_probe_fails(
+    model, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "Example S{season}E{episode}.mkv")
+    season = SimpleNamespace(season_number=2)
+    first, second = (
+        make_episode(model, tmp_path, number=n, title="No marker", season=season)
+        for n in (1, 2)
+    )
+    season.episodes = [first, second]
+    first_file = tmp_path / "Example S02E001.mkv"
+    second_file = tmp_path / "Example S02E002.mkv"
+    first_file.write_bytes(b"episode 2")
+    second_file.write_bytes(b"episode 2")
+
+    def probe(path):
+        if path == first_file:
+            raise ffmpeg.Error("ffprobe", b"", b"busy")
+        return _tagged(second.url)
+
+    monkeypatch.setattr(numbering.ffmpeg, "probe", probe)
+    with pytest.raises(ValueError, match="belongs to a different episode"):
+        _ = first._episode_path
+    assert second._episode_path == second_file
+    assert first_file.read_bytes() == b"episode 2"
+
+
+def test_sources_are_still_read_without_a_usable_store(tmp_path, monkeypatch, video):
+    blocked = tmp_path / "not-a-folder"
+    blocked.write_text("")
+    monkeypatch.setattr(
+        numbering, "_sources", numbering._SourceStore(blocked / "episode-sources.db")
+    )
+    _probe(monkeypatch, return_value=_tagged(SOURCE))
+    assert episode_url_from_file(video) == SOURCE
+
+
+def test_source_store_backs_off_after_a_write_is_locked(tmp_path, monkeypatch, video):
+    probe = _probe(monkeypatch, return_value=_tagged(SOURCE))
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(numbering, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    assert episode_url_from_file(video) == SOURCE
+    statements = []
+    numbering._sources._connection.set_trace_callback(statements.append)
+
+    with closing(sqlite3.connect(tmp_path / "episode-sources.db")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        for name in ("first.mkv", "second.mkv"):
+            path = tmp_path / name
+            path.write_bytes(b"video")
+            assert episode_url_from_file(path) == SOURCE
+        writer.rollback()
+
+    assert sum(statement.startswith("INSERT") for statement in statements) == 1
+    assert probe.call_count == 3
+
+    clock.now += 60
+    recovered = tmp_path / "recovered.mkv"
+    recovered.write_bytes(b"video")
+    assert episode_url_from_file(recovered) == SOURCE
+    _restart(monkeypatch, tmp_path)
+    probe.reset_mock()
+    assert episode_url_from_file(recovered) == SOURCE
+    probe.assert_not_called()
+
+
+def test_each_file_of_a_season_is_read_once(model, tmp_path, monkeypatch):
+    season = SimpleNamespace(season_number=2)
+    episodes = [
+        make_episode(model, tmp_path, number=n, title="No marker", season=season)
+        for n in range(1, 6)
+    ]
+    files = {(2, n): [tmp_path / f"Example S02E{n:03d}.mkv"] for n in range(1, 6)}
+    probe = Mock(return_value=None)
+    monkeypatch.setattr(numbering, "_episode_source", probe)
+    owners = downloaded_episode_owners(episodes, files, strict=False)
+    assert set(owners.values()) == {episode.url for episode in episodes}
+    assert sorted(call.args[0] for call in probe.call_args_list) == sorted(
+        file for paths in files.values() for file in paths
+    )
 
 
 @pytest.mark.parametrize(

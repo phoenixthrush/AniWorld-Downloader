@@ -140,6 +140,9 @@ def test_finished_download_is_renamed_with_its_resolution(monkeypatch, tmp_path)
     unknown_path = episode._episode_path
     unknown_path.write_bytes(b"video")
     monkeypatch.setattr(
+        "aniworld.models.common.numbering.ffmpeg.probe", lambda path: {}
+    )
+    monkeypatch.setattr(
         "aniworld.models.common.common.subprocess.run",
         lambda *_args, **_kwargs: SimpleNamespace(
             stderr="Stream #0:0: Video: h264, yuv420p, 1280x720\n"
