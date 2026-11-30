@@ -9,6 +9,8 @@ from dotenv import dotenv_values, load_dotenv
 # match lines like KEY=VALUE, ignoring comments and blank lines
 ENV_LINE_RE = re.compile(r"^([^#\n=]+?)=(.*)$")
 CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+OWN_SETTINGS_HEADER = "# --- Own settings (not part of .env.example) ---"
+RENAMED_KEYS = {"MANGAFIRE_FORMAT": "ANIWORLD_MANGAFIRE_FORMAT"}
 
 
 def _read_env_file(path: Path) -> str:
@@ -83,11 +85,9 @@ def merge_env(example_path: Path, env_path: Path):
             if m:
                 existing_values[m.group(1).strip()] = m.group(2).strip()
 
-    # Preserve existing MangaFire preferences when upgrading the setting name.
-    if "MANGAFIRE_FORMAT" in existing_values:
-        existing_values.setdefault(
-            "ANIWORLD_MANGAFIRE_FORMAT", existing_values["MANGAFIRE_FORMAT"]
-        )
+    for old_key, new_key in RENAMED_KEYS.items():
+        if old_key in existing_values:
+            existing_values.setdefault(new_key, existing_values.pop(old_key))
 
     merged_lines = []
     for line in example_lines:
@@ -98,19 +98,12 @@ def merge_env(example_path: Path, env_path: Path):
             continue
 
         key = m.group(1).strip()
-        default_value = m.group(2)
+        merged_lines.append(f"{key}={existing_values.pop(key, m.group(2))}")
 
-        # replace value if user has one
-        if key in existing_values:
-            merged_lines.append(f"{key}={existing_values[key]}")
-        else:
-            merged_lines.append(f"{key}={default_value}")
-
-    # These client settings are outside the AniWorld template but must survive
-    # merging, so they can be loaded before certificate defaults are applied.
-    for key in CA_BUNDLE_ENV_VARS:
-        if key in existing_values:
-            merged_lines.append(f"{key}={existing_values[key]}")
+    # Keys the template does not know (proxies, CA bundles, ...) are the user's own.
+    if existing_values:
+        merged_lines += ["", OWN_SETTINGS_HEADER]
+        merged_lines += [f"{key}={value}" for key, value in existing_values.items()]
 
     env_path.parent.mkdir(parents=True, exist_ok=True)
     env_path.write_text("\n".join(merged_lines) + "\n", encoding="utf-8")
