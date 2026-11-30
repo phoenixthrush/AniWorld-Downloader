@@ -105,7 +105,7 @@ def _row(conn, sql, params=()):
 # ---------------------------------------------------------------------------
 # Schema
 # ---------------------------------------------------------------------------
-_SCHEMA = (
+_TABLES = (
     """
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,10 +117,6 @@ _SCHEMA = (
         sso_issuer TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
-    """,
-    """
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_sso_identity ON users (sso_issuer, sso_subject)
-    WHERE sso_issuer IS NOT NULL AND sso_subject IS NOT NULL
     """,
     """
     CREATE TABLE IF NOT EXISTS custom_paths (
@@ -158,7 +154,6 @@ _SCHEMA = (
         completed_at TEXT
     )
     """,
-    "CREATE INDEX IF NOT EXISTS idx_queue_status ON download_queue (status, position)",
     """
     CREATE TABLE IF NOT EXISTS autosync_exclusions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -186,6 +181,15 @@ _SCHEMA = (
         expires_at TEXT
     )
     """,
+)
+
+# Created after the migrations, since some cover columns that older databases lack.
+_INDEXES = (
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sso_identity ON users (sso_issuer, sso_subject)
+    WHERE sso_issuer IS NOT NULL AND sso_subject IS NOT NULL
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_queue_status ON download_queue (status, position)",
     "CREATE INDEX IF NOT EXISTS idx_api_key_hash ON api_keys (key_hash)",
 )
 
@@ -218,13 +222,15 @@ def init_db():
     if _initialized:
         return
     with session() as conn:
-        for statement in _SCHEMA:
+        for statement in _TABLES:
             conn.execute(statement)
         for table, columns in _MIGRATIONS.items():
             existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             for column, spec in columns.items():
                 if column not in existing:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+        for statement in _INDEXES:
+            conn.execute(statement)
         conn.execute("UPDATE download_queue SET position = id WHERE position = 0")
     _initialized = True
     _bootstrap_admin()
