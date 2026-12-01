@@ -65,11 +65,17 @@ def _doodstream_get(url, headers):
 
 
 def _get_pass_md5_url(embed_html, page_url):
-    """Extract the pass_md5 URL from embed HTML, relative to the page it came from."""
-    pass_md5_path = _extract_regex(
-        PASS_MD5_PATTERN, embed_html, "pass_md5 URL", page_url
-    )
-    return urljoin(page_url, pass_md5_path)
+    """Resolve the player link or report why the embed has no player."""
+    match = re.search(PASS_MD5_PATTERN, embed_html)
+    if match:
+        return urljoin(page_url, match.group(1))
+
+    title = re.search(r"<title>(.*?)</title>", embed_html, re.DOTALL | re.IGNORECASE)
+    if title and title.group(1).strip().lower().startswith("video not found"):
+        raise ValueError(f"Doodstream video not found: {page_url}")
+    if "captcha-player" in embed_html:
+        raise ValueError(f"Doodstream requires a CAPTCHA: {page_url}")
+    raise ValueError(f"pass_md5 URL not found in {page_url}")
 
 
 def _get_token(embed_html, page_url):
