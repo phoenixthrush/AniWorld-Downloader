@@ -208,7 +208,26 @@ def embed_url(episode, language, provider_name):
 # ---------------------------------------------------------------------------
 # One site, end to end
 # ---------------------------------------------------------------------------
-def run_site(site_name, fetch_name, only=None):
+def run_episode_site_cli(site_name, fetch_name):
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description=f"Check a live {site_name} episode.")
+    parser.add_argument("hosters", nargs="*", help="Only check matching hosters.")
+    parser.add_argument(
+        "--metadata-only",
+        action="store_true",
+        help="List hosters without opening them.",
+    )
+    args = parser.parse_args()
+    return run_site(
+        site_name,
+        fetch_name,
+        [name.lower() for name in args.hosters],
+        metadata_only=args.metadata_only,
+    )
+
+
+def run_site(site_name, fetch_name, only=None, *, metadata_only=False):
     """Front page -> a current title -> episode -> every hoster it offers.
 
     The title is discovered live rather than hardcoded, so a title being taken
@@ -216,8 +235,6 @@ def run_site(site_name, fetch_name, only=None):
     """
     from aniworld import search
 
-    registry = extractors()
-    stubs = {k for k, v in registry.items() if is_stub(v["direct"])}
     results = []
 
     print(f"\n=== {site_name} ===\n")
@@ -239,7 +256,10 @@ def run_site(site_name, fetch_name, only=None):
         line(FAIL, f"{site_name} reach an episode", describe(exc))
         return 1
 
-    pairs = hosters_of(episode)
+    pairs, exc = guarded(hosters_of, episode)
+    if exc or (metadata_only and not pairs):
+        line(FAIL, f"{site_name} hoster list", describe(exc) if exc else "no hosters")
+        return 1
     if only:
         pairs = [
             (language, name)
@@ -255,6 +275,13 @@ def run_site(site_name, fetch_name, only=None):
         line(SKIP, site_name, detail)
         return report([SKIP])
 
+    if metadata_only:
+        for language, provider_name in pairs:
+            line(PASS, f"{language} {provider_name}", "listed on the episode page")
+        return report([PASS] * len(pairs))
+
+    registry = extractors()
+    stubs = {k for k, v in registry.items() if is_stub(v["direct"])}
     for language, provider_name in pairs:
         key = provider_name.lower()
         label = f"{language} {provider_name}"

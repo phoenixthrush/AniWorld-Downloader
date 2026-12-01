@@ -154,7 +154,9 @@ def test_failed_modal_does_not_cache_serienstream_url(monkeypatch):
     )
     redirect = "https://serienstream.to/r?t=example"
     monkeypatch.setattr(sto.SerienstreamEpisode, "provider_link", lambda *a: redirect)
-    monkeypatch.setattr(sto, "sto_get", lambda *a: SimpleNamespace(url=redirect))
+    monkeypatch.setattr(
+        sto, "sto_get", lambda *a: SimpleNamespace(url=redirect, text="<html></html>")
+    )
     solve = Mock(return_value=None)
     monkeypatch.setattr(captcha, "solve_sto_modal", solve)
     for _ in range(2):

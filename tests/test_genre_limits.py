@@ -70,7 +70,9 @@ def test_limits_apply_to_each_backend(monkeypatch, query, kwargs):
         lambda *a: [(str(n), f"https://megakino.example/{n}", "") for n in range(5)],
     )
     monkeypatch.setattr(
-        search, "_parse_cover_items", lambda *a: [{"title": str(n)} for n in range(5)]
+        search,
+        "_parse_aniworld_cards",
+        lambda *a: [{"title": str(n)} for n in range(5)],
     )
     monkeypatch.setattr(
         search,

@@ -392,12 +392,13 @@ INVERSE_LANG_LABELS = {v: k for k, v in LANG_LABELS.items()}
 
 
 ANIWORLD_SERIES_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/[a-zA-Z0-9\-]+/?$", re.IGNORECASE
+    r"^https?://(www\.)?aniworld\.to/anime/(?:stream/)?[a-zA-Z0-9\-]+/?$",
+    re.IGNORECASE,
 )
 
 # series slug + (/staffel-N or /filme)
 ANIWORLD_SEASON_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/"
+    r"^https?://(www\.)?aniworld\.to/anime/(?:stream/)?"
     r"[a-zA-Z0-9\-]+/"
     r"(staffel-\d+|filme)"
     r"/?$",
@@ -405,7 +406,7 @@ ANIWORLD_SEASON_PATTERN = re.compile(
 )
 
 ANIWORLD_EPISODE_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/"
+    r"^https?://(www\.)?aniworld\.to/anime/(?:stream/)?"
     r"[a-zA-Z0-9\-]+/"  # series slug
     r"(staffel-\d+/episode-\d+|"  # season/episode
     r"filme/film-\d+)"  # movie/film
@@ -415,8 +416,26 @@ ANIWORLD_EPISODE_PATTERN = re.compile(
 
 
 def normalize_aniworld_url(url: str) -> str:
-    """Canonical spelling of a validated AniWorld series, season, or episode URL."""
+    """Keep the original URL identity for saved episodes and queued downloads."""
     path = urlsplit(url.strip()).path.rstrip("/").lower()
+    if not path.startswith("/anime/stream/"):
+        path = path.replace("/anime/", "/anime/stream/", 1)
+    movie = re.fullmatch(r"(/anime/stream/[^/]+)/staffel-0(?:/episode-(\d+))?", path)
+    if movie:
+        path = f"{movie[1]}/filme"
+        if movie[2]:
+            path += f"/film-{movie[2]}"
+    return f"https://aniworld.to{path}"
+
+
+def aniworld_page_url(url: str) -> str:
+    """Translate a model URL to the site's current page route."""
+    path = urlsplit(url).path.replace("/anime/stream/", "/anime/", 1)
+    movie = re.fullmatch(r"(/anime/[^/]+)/filme(?:/film-(\d+))?", path)
+    if movie:
+        path = f"{movie[1]}/staffel-0"
+        if movie[2]:
+            path += f"/episode-{movie[2]}"
     return f"https://aniworld.to{path}"
 
 

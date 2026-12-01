@@ -10,6 +10,17 @@ from aniworld.aniskip import aniskip as aniskip_module
 from aniworld.models.common import common
 
 
+def test_timing_request_uses_supported_content_encodings(monkeypatch, skip_data):
+    def get(url, *, headers, timeout):
+        assert url == "https://api.aniskip.com/v1/skip-times/11617/1?types=op&types=ed"
+        assert headers == {"Accept-Encoding": "gzip, deflate"}
+        assert timeout == 10
+        return SimpleNamespace(status_code=200, json=lambda: skip_data)
+
+    monkeypatch.setattr(aniskip_module.GLOBAL_SESSION, "get", get)
+    assert aniskip.get_skip_times(11617, 1) == skip_data
+
+
 @pytest.fixture
 def skip_data():
     return {

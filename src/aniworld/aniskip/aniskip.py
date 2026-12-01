@@ -2,6 +2,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from niquests.exceptions import RequestException
+
 try:
     from ..config import GLOBAL_SESSION, MPV_SCRIPTS_DIR, logger
     # from .jikan import get_all_seasons_by_query
@@ -45,9 +47,14 @@ def setup_aniskip():
 
 def get_skip_times(mal_id: int, episode_number: int):
     url = ANISKIP_API_URL.format(mal_id, episode_number)
-    res = GLOBAL_SESSION.get(url)
-    if res.status_code == 200:
-        return res.json()
+    try:
+        response = GLOBAL_SESSION.get(
+            url, headers={"Accept-Encoding": "gzip, deflate"}, timeout=10
+        )
+        if response.status_code == 200:
+            return response.json()
+    except (RequestException, ValueError) as exc:
+        logger.warning("Could not read AniSkip timings: %s", exc)
     return None
 
 

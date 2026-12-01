@@ -11,6 +11,7 @@ JIKAN_RELATIONS_URL = "https://api.jikan.moe/v4/anime/{id}/relations"
 
 # Rate limiting delay
 API_DELAY = 0.8
+REQUEST_TIMEOUT = 10
 
 
 def search_jikan(query, sfw=False, limit=5):
@@ -27,7 +28,9 @@ def search_jikan(query, sfw=False, limit=5):
         logger.debug(
             f"Searching Jikan API URL: {JIKAN_SEARCH_URL} with params: {params}"
         )
-        res = GLOBAL_SESSION.get(JIKAN_SEARCH_URL, params=params)
+        res = GLOBAL_SESSION.get(
+            JIKAN_SEARCH_URL, params=params, timeout=REQUEST_TIMEOUT
+        )
         res.raise_for_status()
         return res.json().get("data", [])
     except Exception as e:
@@ -47,7 +50,9 @@ def is_tv_series(mal_id):
 
     try:
         logger.debug(f"Fetching anime type for MAL ID: {mal_id}")
-        res = GLOBAL_SESSION.get(JIKAN_ANIME_URL.format(id=mal_id))
+        res = GLOBAL_SESSION.get(
+            JIKAN_ANIME_URL.format(id=mal_id), timeout=REQUEST_TIMEOUT
+        )
         res.raise_for_status()
         anime_type = res.json().get("data", {}).get("type")
         is_tv = anime_type == "TV"
@@ -68,7 +73,9 @@ def get_anime_relations_cached(mal_id):
 
     try:
         logger.debug(f"Fetching relations for MAL ID: {mal_id}")
-        res = GLOBAL_SESSION.get(JIKAN_RELATIONS_URL.format(id=mal_id))
+        res = GLOBAL_SESSION.get(
+            JIKAN_RELATIONS_URL.format(id=mal_id), timeout=REQUEST_TIMEOUT
+        )
         res.raise_for_status()
         relations = res.json().get("data", [])
         _relations_cache[mal_id] = relations

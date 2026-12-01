@@ -1,6 +1,6 @@
 from aniworld.models import AniworldSeries
 
-url = "https://aniworld.to/anime/stream/highschool-dxd"
+url = "https://aniworld.to/anime/highschool-dxd"
 
 series = AniworldSeries(url)
 

@@ -7,6 +7,7 @@ this module and collects nothing, and a push stays green regardless.
 
     python tests/test_providers_aniworld.py
     python tests/test_providers_aniworld.py voe dood   # only matching hosters
+    python tests/test_providers_aniworld.py --metadata-only
 """
 
 import sys
@@ -14,9 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from provider_check import run_site
+from provider_check import run_episode_site_cli
 
 if __name__ == "__main__":
-    sys.exit(
-        run_site("AniWorld", "fetch_new_animes", [a.lower() for a in sys.argv[1:]])
-    )
+    sys.exit(run_episode_site_cli("AniWorld", "fetch_new_animes"))

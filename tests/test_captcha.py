@@ -65,6 +65,51 @@ def test_browser_prepares_chromium_and_display_before_launch(browser, monkeypatc
     handle.close.assert_called_once_with()
 
 
+def test_manual_player_waits_for_the_host_frame_without_clicking(browser):
+    handle, page = browser
+    page.evaluate.return_value = ["voe", "1"]
+
+    def navigate_frame(milliseconds):
+        page.frames = [SimpleNamespace(name="player-iframe", url=PLAYER)]
+
+    page.wait_for_timeout.side_effect = navigate_frame
+    assert captcha.wait_for_player(SOURCE, "VOE", "German Dub", "1") == PLAYER
+    page.goto.assert_called_once_with(
+        SOURCE, wait_until="domcontentloaded", timeout=30000
+    )
+    page.mouse.click.assert_not_called()
+    handle.close.assert_called_once_with()
+
+
+def test_manual_player_rejects_the_default_track_and_stale_frame(browser):
+    handle, page = browser
+    default = "https://voe.sx/e/default-dub"
+    page.frames = [SimpleNamespace(name="player-iframe", url=default)]
+    page.evaluate.side_effect = [["voe", "1"], ["voe", "2"], None]
+
+    def navigate_frame(milliseconds):
+        if page.wait_for_timeout.call_count == 2:
+            page.frames = [SimpleNamespace(name="player-iframe", url=PLAYER)]
+
+    page.wait_for_timeout.side_effect = navigate_frame
+    assert captcha.wait_for_player(SOURCE, "VOE", "English Dub", "2") == PLAYER
+    assert page.wait_for_timeout.call_count == 2
+    page.mouse.click.assert_not_called()
+    handle.close.assert_called_once_with()
+
+
+def test_force_cancel_closes_the_manual_player(browser, monkeypatch):
+    from aniworld.models.common import common
+
+    handle, _ = browser
+    monkeypatch.setattr(captcha._local, "queue_id", 9)
+    monkeypatch.setattr(common, "_force_cancel_requested", lambda: True)
+    with pytest.raises(common.DownloadCancelled):
+        captcha.wait_for_player(SOURCE, "VOE", "German Dub", "1")
+    assert 9 not in captcha._active_sessions
+    handle.close.assert_called_once_with()
+
+
 @pytest.mark.parametrize(
     "marker", ["cf-turnstile", "hcaptcha.com", "g-recaptcha", "altcha-widget"]
 )
@@ -478,6 +523,9 @@ def test_interactive_solve_delivers_clicks_and_always_cleans_up(
         )
         page.mouse.click.assert_called_once_with(120, 80)
         assert sessions[0].get_screenshot() == b"jpeg"
+        page.screenshot.assert_called_with(
+            type="jpeg", quality=65, scale="css", timeout=3000
+        )
     assert sessions[0].done
     assert sessions[0].result_url == (SOURCE if outcome == "solved" else None)
     assert captcha.get_captcha_status() is None

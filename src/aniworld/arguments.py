@@ -24,18 +24,18 @@ AniWorld Downloader supports direct downloads, playback, interactive search, and
 
 Example 1: Download a Single Episode (default action)
 To download episode 1 of "Demon Slayer: Kimetsu no Yaiba":
-aniworld --no-menu https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+aniworld --no-menu https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Example 2: Download Multiple Episodes (default action)
 To download multiple episodes of "Demon Slayer":
 aniworld --no-menu \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1 \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-2
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1 \
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-2
 
 Example 3: Watch Episodes with Aniskip
 To watch an episode while skipping intros and outros:
 aniworld --no-menu --action Watch --aniskip \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Example 4: Syncplay with Friends (+ Keep Watching)
 To Syncplay a specific episode with friends:
@@ -43,31 +43,31 @@ aniworld --no-menu --action Syncplay --keep-watching \
   --syncplay-host syncplay.pl:8998 \
   --syncplay-room "MyRoom" \
   --syncplay-username "phoenixthrush" \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Language Options for Syncplay
 
 For German Dub:
 aniworld --no-menu --action Syncplay --keep-watching --language "German Dub" --aniskip \
   --syncplay-host syncplay.pl:8998 --syncplay-room "MyRoom" --syncplay-username "phoenixthrush" \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 For English Sub:
 aniworld --no-menu --action Syncplay --keep-watching --language "English Sub" --aniskip \
   --syncplay-host syncplay.pl:8998 --syncplay-room "MyRoom" --syncplay-username "phoenixthrush" \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 To derive a room name from the episode filename and a shared value:
 Leave --syncplay-room unset; this is not a Syncplay server password.
 aniworld --no-menu --action Syncplay --keep-watching --language "English Sub" --aniskip \
   --syncplay-host syncplay.pl:8998 --syncplay-username "phoenixthrush" \
   --syncplay-password beans \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Example 5: Download with Specific Provider and Language (default action)
 To download using the VOE provider with English subtitles:
 aniworld --no-menu --provider VOE --language "English Sub" \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Example 6: Use an Episode File (default action)
 To download URLs listed in a file:
@@ -82,7 +82,7 @@ aniworld --provider VOE --provider-url "https://voe.sx/e/example"
 Example 8: Choose a Download Folder and Action
 Set the download folder explicitly:
 aniworld --no-menu --action Download --output "./downloads" \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Example 9: Pick a Random Anime
 Pick a random AniWorld title, then choose episodes in the terminal menu:
@@ -95,15 +95,15 @@ aniworld --use-sto-search
 Example 11: Configure Anime4K for Playback
 Install the high-end GPU shaders and watch an episode:
 aniworld --no-menu --action Watch --anime4k High \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Use the low-end GPU shaders instead:
 aniworld --no-menu --action Watch --anime4k Low \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Remove the Anime4K shaders before watching:
 aniworld --no-menu --action Watch --anime4k Remove \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Anime4K configures MPV playback shaders; it does not upscale downloaded files.
 
@@ -129,7 +129,7 @@ aniworld --web-ui --web-force-sso
 Example 16: Enable Debug Logging
 Download an episode with detailed logs:
 aniworld --no-menu --debug \
-  https://aniworld.to/anime/stream/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
+  https://aniworld.to/anime/demon-slayer-kimetsu-no-yaiba/staffel-1/episode-1
 
 Example 17: Show Help, Version, or Examples
 Show the complete argument reference:
@@ -142,6 +142,7 @@ Show this list of examples:
 aniworld --examples
 
 Notes
+- When the AniWorld or SerienStream browser opens, select the requested provider and language, then complete verification. In the Web UI, use Solve captcha in the queue.
 - --aniskip and --keep-watching can be combined with Watch and Syncplay.
 - Download is the default action. --no-menu processes URLs directly.
 - URLs are positional arguments, so you can paste one or many at the end of the command.

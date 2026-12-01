@@ -2,7 +2,7 @@ from urllib.parse import urljoin
 
 import pytest
 
-from aniworld.config import STO_ALL_HOSTS, STO_IP
+from aniworld.config import STO_ALL_HOSTS
 from aniworld.models.s_to import SerienstreamSeason, SerienstreamSeries
 
 BASES = [""] + [
@@ -27,7 +27,10 @@ def test_season_and_metadata_extraction(base):
         urljoin(series.url, season_url)
     ]
     assert series.release_year == "2022"
-    assert series.poster_url == f"http://{STO_IP}/media/images/channel/desktop/from.jpg"
+    assert (
+        series.poster_url
+        == "https://serienstream.to/media/images/channel/desktop/from.jpg"
+    )
 
 
 @pytest.mark.parametrize("base", BASES)

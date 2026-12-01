@@ -3,6 +3,7 @@
 import os
 import queue
 import random
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ _PROVIDER_HOSTS = (
     "doodstream.com",
     "dood.to",
     "dood.watch",
+    "playmogo.com",
     "filemoon.sx",
     "filemoon.to",
     "vidmoly.to",
@@ -476,7 +478,10 @@ class CaptchaSession:
                 break
             page.mouse.click(x, y)
         try:
-            screenshot = page.screenshot(type="jpeg", quality=65, timeout=3000)
+            # The queue sends clicks in image pixels, which must match page.mouse.
+            screenshot = page.screenshot(
+                type="jpeg", quality=65, scale="css", timeout=3000
+            )
             with self.lock:
                 self.screenshot = screenshot
         except Error as exc:
@@ -684,6 +689,66 @@ def solve_captcha_page(url: str):
     reuse even with the browser's cookies and User-Agent.
     """
     return _solve(url, html=True)
+
+
+def is_player_bridge(html):
+    """Whether an episode's redirect must run in its own player page."""
+    return bool(re.search(r"""\btype\s*:\s*['"]frameBridge['"]""", html or ""))
+
+
+def _player_selection(page):
+    """Read which host and track the site's player iframe is loading."""
+    selection = page.evaluate(
+        """() => {
+            const player = document.querySelector('#player-iframe[src]');
+            if (!player) return null;
+            const button = [...document.querySelectorAll(
+                'button[data-play-url][data-provider-name][data-language-id]'
+            )]
+                .find(option => new URL(option.dataset.playUrl, document.baseURI).href === player.src);
+            return button ? [button.dataset.providerName.toLowerCase(), button.dataset.languageId] : null;
+        }"""
+    )
+    return tuple(selection) if selection else None
+
+
+def wait_for_player(url, provider, language, language_id):
+    """Wait for the requested host and track to open in the site's player."""
+    from ..models.common.common import DownloadCancelled, _force_cancel_requested
+
+    logger.info(
+        "Choose %s (%s) and complete verification in the browser", provider, language
+    )
+    with (
+        _solving(url) as session,
+        _browser(url, offscreen=session is not None) as (context, page),
+    ):
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        deadline = time.monotonic() + _captcha_timeout(120)
+        expected = (provider.lower(), language_id)
+        selected = previous_url = stale_url = None
+        while time.monotonic() < deadline:
+            if session and _force_cancel_requested():
+                raise DownloadCancelled("Download cancelled")
+            if session:
+                session.update(page)
+            try:
+                choice = _player_selection(page)
+            except Error:
+                # The document can change while the player is opening.
+                choice = None
+            if choice and choice != selected:
+                selected = choice
+                stale_url = previous_url
+            result = _provider_result(context, url, False, ())
+            if selected == expected and result and result != stale_url:
+                _export_session_cookies(context)
+                if session:
+                    session.result_url = result
+                return result
+            previous_url = result
+            page.wait_for_timeout(500)
+    raise TimeoutError(f"Player verification did not finish for {url}")
 
 
 def solve_sto_modal(episode_url, provider_name, language_label, redirect_url=None):

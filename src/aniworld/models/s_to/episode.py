@@ -7,6 +7,7 @@ from ...config import (
     NAMING_TEMPLATE,
     SERIENSTREAM_EPISODE_PATTERN,
     build_provider_attempt_order,
+    is_sto_host,
     logger,
 )
 from ..common import check_downloaded
@@ -19,11 +20,11 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from ..common.extraction import resolve_stream_url
+from ..common.extraction import player_buttons, resolve_stream_url
 from ..common.naming import existing_numbered_episode_path
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
-from .http import response_text, sto_get, sto_host
+from .http import response_text, sto_get, sto_host, sto_rewrite
 
 
 # -----------------------------
@@ -296,14 +297,24 @@ class SerienstreamEpisode:
         if self.__provider_url is None:
             from urllib.parse import urlparse
 
-            from ...playwright.captcha import solve_sto_modal
+            from ...playwright.captcha import (
+                is_player_bridge,
+                solve_sto_modal,
+                wait_for_player,
+            )
 
             # Try plain HTTP first — works when no modal is shown
             resp = sto_get(self.redirect_url)
-            if urlparse(resp.url).netloc != urlparse(self.redirect_url).netloc:
-                # Redirect left serienstream.to — no modal, plain session worked
-                self.__provider_url = resp.url
-            else:
+            url = str(resp.url or "")
+            if is_sto_host(url) and is_player_bridge(resp.text):
+                audio, _ = self._normalize_language(self.selected_language)
+                url = wait_for_player(
+                    sto_rewrite(self.url),
+                    self.selected_provider,
+                    f"{audio.value} Dub",
+                    "1" if audio is Audio.GERMAN else "2",
+                )
+            elif is_sto_host(url):
                 # Still on serienstream.to — modal was shown, need browser
                 _lang_map = {Audio.GERMAN: "Deutsch", Audio.ENGLISH: "Englisch"}
                 lang = self.selected_language
@@ -316,20 +327,20 @@ class SerienstreamEpisode:
                     language_label,
                     redirect_url=self.redirect_url,
                 )
-                self.__provider_url = result if result else resp.url
+                if result:
+                    url = result
 
-            parsed_provider = urlparse((self.__provider_url or "").strip())
-            redirect_netloc = urlparse(self.redirect_url).netloc
+            parsed_provider = urlparse(url.strip())
             if (
-                not parsed_provider.scheme
-                or not parsed_provider.netloc
-                or parsed_provider.netloc == redirect_netloc
+                parsed_provider.scheme not in {"http", "https"}
+                or not parsed_provider.hostname
+                or is_sto_host(url)
             ):
-                self.__provider_url = None
                 raise ValueError(
                     f"Failed to resolve provider URL for {self.selected_provider} "
-                    f"from redirect {self.redirect_url}"
+                    f"for {self.url}"
                 )
+            self.__provider_url = url
         return self.__provider_url
 
     @property
@@ -435,23 +446,15 @@ class SerienstreamEpisode:
             dict[(Audio, Subtitles)][provider_name]
         """
 
-        pattern = r'data-play-url="(.*?)".*?data-provider-name="(.*?)".*?data-language-label="(.*?)"'
-
-        matches = re.findall(pattern, self._html, re.DOTALL)
-
+        audio_by_label = {"Deutsch": Audio.GERMAN, "Englisch": Audio.ENGLISH}
         provider_data = {}
-
-        for play_url, provider_name, language_label in matches:
-            if language_label == "Deutsch":
-                key = (Audio.GERMAN, Subtitles.NONE)
-            elif language_label == "Englisch":
-                key = (Audio.ENGLISH, Subtitles.NONE)
-            else:
+        for button in player_buttons(self._html):
+            audio = audio_by_label.get(button.get("data-language-label"))
+            if audio is None:
                 continue
-
-            provider_data.setdefault(key, {})[provider_name] = (
-                f"https://{sto_host()}{play_url}"
-            )
+            path = button["data-play-url"]
+            providers = provider_data.setdefault((audio, Subtitles.NONE), {})
+            providers[button["data-provider-name"]] = f"https://{sto_host()}{path}"
 
         return provider_data
 

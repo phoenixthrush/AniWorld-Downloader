@@ -1,4 +1,26 @@
-"""Shared stream resolution for models using registered hoster extractors."""
+"""Shared helpers for reading episode players and resolving streams."""
+
+from html.parser import HTMLParser
+
+
+class _PlayerButtonParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.buttons = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "button":
+            return
+        attributes = dict(attrs)
+        if attributes.get("data-play-url") and attributes.get("data-provider-name"):
+            self.buttons.append(attributes)
+
+
+def player_buttons(html):
+    """Read each hoster's link and attributes from its own button."""
+    parser = _PlayerButtonParser()
+    parser.feed(html)
+    return parser.buttons
 
 
 def resolve_stream_url(episode):

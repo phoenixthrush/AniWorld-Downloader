@@ -38,7 +38,12 @@ def genre_page(monkeypatch):
 
     def get(url, *args, **kwargs):
         calls.append(url)
-        return Response()
+        response = Response()
+        if url.endswith("?page=4"):
+            response.text = response.text.replace('rel="next"', "")
+        elif url.endswith("?page=2"):
+            response.text = response.text.replace("page=2", "page=3")
+        return response
 
     monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
     return calls
@@ -49,13 +54,13 @@ def genre_page(monkeypatch):
 # ---------------------------------------------------------------------------
 def test_every_genre_is_read_off_the_homepage(genre_list_page):
     genres = search.fetch_genres()
-    assert len(genres) == 34
-    assert genres[0] == {"name": "Abenteuer", "slug": "abenteuer"}
+    assert len(genres) == 11
+    assert genres[0] == {"name": "Action", "slug": "action"}
 
 
 def test_genre_names_are_unescaped(genre_list_page):
     names = [genre["name"] for genre in search.fetch_genres()]
-    assert "Übermäßige Gewaltdarstellung" in names
+    assert "Komödie" in names
     assert not any("&" in name for name in names)
 
 
@@ -67,8 +72,7 @@ def test_slugs_are_url_safe(genre_list_page):
 
 def test_umlauts_map_to_transliterated_slugs(genre_list_page):
     by_name = {genre["name"]: genre["slug"] for genre in search.fetch_genres()}
-    assert by_name["Komödie"] == "komoedie"
-    assert by_name["Actionkomödie"] == "actionkomoedie"
+    assert by_name["Komödie"] == "komodie"
 
 
 def test_a_homepage_that_cannot_be_fetched_has_no_genres(monkeypatch):
@@ -107,7 +111,7 @@ def test_page_one_has_no_suffix(genre_page):
 
 def test_later_pages_are_numbered(genre_page):
     search.fetch_genre_animes("mecha", page=3)
-    assert genre_page == ["https://aniworld.to/genre/mecha/3"]
+    assert genre_page == ["https://aniworld.to/genre/mecha?page=3"]
 
 
 def test_a_slug_is_url_encoded(genre_page):

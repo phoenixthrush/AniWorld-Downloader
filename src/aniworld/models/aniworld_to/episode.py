@@ -1,15 +1,16 @@
 import os
 import re
 from collections import defaultdict
-from html import unescape
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from ...config import (
     ANIWORLD_EPISODE_PATTERN,
     GLOBAL_SESSION,
+    INVERSE_LANG_KEY_MAP,
     LANG_KEY_MAP,
     LANG_LABELS,
     NAMING_TEMPLATE,
+    aniworld_page_url,
     build_provider_attempt_order,
     logger,
     normalize_aniworld_url,
@@ -24,10 +25,12 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from ..common.extraction import resolve_stream_url
+from ..common.extraction import player_buttons, resolve_stream_url
+from ..common.http import CaptchaRequired, get_html
 from ..common.naming import existing_numbered_episode_path
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
+from .markup import class_content, text
 
 
 class AniworldEpisode:
@@ -164,20 +167,37 @@ class AniworldEpisode:
     @property
     def provider_url(self):
         if self.__provider_url is None:
-            from urllib.parse import urlparse
+            from ...playwright.captcha import is_player_bridge, wait_for_player
 
-            self.__provider_url = GLOBAL_SESSION.get(self.redirect_url).url
-            parsed_provider = urlparse((self.__provider_url or "").strip())
-            redirect_netloc = urlparse(self.redirect_url).netloc
-            if (
-                not parsed_provider.scheme
-                or not parsed_provider.netloc
-                or parsed_provider.netloc == redirect_netloc
-            ):
+            response = GLOBAL_SESSION.get(self.redirect_url, timeout=15)
+            response.raise_for_status()
+            url = str(response.url or "").strip()
+            if urlparse(url).hostname in {
+                "aniworld.to",
+                "www.aniworld.to",
+            } and is_player_bridge(response.text):
+                language_id = INVERSE_LANG_KEY_MAP[
+                    self._normalize_language(self.selected_language)
+                ]
+                url = wait_for_player(
+                    aniworld_page_url(self.url),
+                    self.selected_provider,
+                    LANG_LABELS[language_id],
+                    language_id,
+                )
+            parsed = urlparse(url)
+            if parsed.hostname in {"aniworld.to", "www.aniworld.to"}:
+                if urlparse(self.redirect_url).path == "/r":
+                    raise CaptchaRequired(
+                        f"AniWorld returned a verification page for {self.url}"
+                    )
+                raise ValueError(f"AniWorld stayed on its own site for {self.url}")
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
                 raise ValueError(
                     f"Failed to resolve provider URL for {self.selected_provider} "
-                    f"from redirect {self.redirect_url}"
+                    f"for {self.url}"
                 )
+            self.__provider_url = url
         return self.__provider_url
 
     @property
@@ -272,8 +292,7 @@ class AniworldEpisode:
     def _html(self):
         if self.__html is None:
             logger.debug(f"fetching ({self.url})...")
-            resp = GLOBAL_SESSION.get(self.url)
-            self.__html = resp.text
+            self.__html = get_html(aniworld_page_url(self.url))
         return self.__html
 
     @property
@@ -366,46 +385,12 @@ class AniworldEpisode:
         return int(match.group()) if match else None
 
     def __extract_title_de(self):
-        """
-        Extract German title from the episode page.
-
-        Returns:
-            str or None: German title if found, otherwise None.
-        """
-
-        html = self._html
-        if not html:
-            return None
-
-        german_match = re.search(
-            r'<span[^>]*class="episodeGermanTitle"[^>]*>([^<]*)', html
-        )
-
-        if german_match:
-            return unescape(german_match.group(1)).strip()
-
-        return None
+        """Read the episode's primary title shown by the episode view."""
+        return text(class_content(self._html, "span", "episode-title__main")) or None
 
     def __extract_title_en(self):
-        """
-        Extract English title from the episode page.
-
-        Returns:
-            str or None: English title if found, otherwise None.
-        """
-
-        html = self._html
-        if not html:
-            return None
-
-        # Look for specific English title class
-        english_match = re.search(
-            r'<small[^>]*class="episodeEnglishTitle"[^>]*>([^<]*)', html
-        )
-        if english_match:
-            return unescape(english_match.group(1)).strip()
-
-        return None
+        """Read the alternate title shown by the episode view."""
+        return text(class_content(self._html, "span", "episode-title__alt")) or None
 
     def provider_link(self, language=None, provider=None):
         """
@@ -475,159 +460,16 @@ class AniworldEpisode:
 
     # TODO: extract thumbnail lazy loaded too
     def __extract_provider_data(self):
-        """
-        Extract provider links grouped by (Audio, Subtitles).
-
-        Returns:
-            dict[(Audio, Subtitles)][provider_name]
-        """
-
-        """
-        <ul class="row">
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink2738955" data-lang-key="1" data-link-id="2738955" data-link-target="/redirect/2738955" data-external-embed="false">
-                <div class="generateInlinePlayer">
-                    <a class="watchEpisode" itemprop="url" href="/redirect/2738955" target="_blank">
-                        <i class="icon VOE" title="Hoster VOE"></i>
-                        <h4>VOE</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink2892597" data-lang-key="1" data-link-id="2892597" data-link-target="/redirect/2892597" data-external-embed="false">
-                <div>
-                    <a class="watchEpisode" itemprop="url" href="/redirect/2892597" target="_blank">
-                        <i class="icon Filemoon" title="Hoster Filemoon"></i>
-                        <h4>Filemoon</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink3033759" data-lang-key="1" data-link-id="3033759" data-link-target="/redirect/3033759" data-external-embed="false">
-                <div>
-                    <a class="watchEpisode" itemprop="url" href="/redirect/3033759" target="_blank">
-                        <i class="icon Vidmoly" title="Hoster Vidmoly"></i>
-                        <h4>Vidmoly</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink2739118" data-lang-key="2" data-link-id="2739118" data-link-target="/redirect/2739118" data-external-embed="false" style="display: none;">
-                <div class="generateInlinePlayer">
-                    <a class="watchEpisode" itemprop="url" href="/redirect/2739118" target="_blank">
-                        <i class="icon VOE" title="Hoster VOE"></i>
-                        <h4>VOE</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink2892472" data-lang-key="2" data-link-id="2892472" data-link-target="/redirect/2892472" data-external-embed="false" style="display: none;">
-                <div>
-                    <a class="watchEpisode" itemprop="url" href="/redirect/2892472" target="_blank">
-                        <i class="icon Filemoon" title="Hoster Filemoon"></i>
-                        <h4>Filemoon</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink3682431" data-lang-key="2" data-link-id="3682431" data-link-target="/redirect/3682431" data-external-embed="false" style="display: none;">
-                <div>
-                    <a class="watchEpisode" itemprop="url" href="/redirect/3682431" target="_blank">
-                        <i class="icon Vidmoly" title="Hoster Vidmoly"></i>
-                        <h4>Vidmoly</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink2738802" data-lang-key="3" data-link-id="2738802" data-link-target="/redirect/2738802" data-external-embed="false" style="display: none;">
-                <div class="generateInlinePlayer">
-                    <a class="watchEpisode" itemprop="url" href="/redirect/2738802" target="_blank">
-                        <i class="icon VOE" title="Hoster VOE"></i>
-                        <h4>VOE</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink3595798" data-lang-key="3" data-link-id="3595798" data-link-target="/redirect/3595798" data-external-embed="false" style="display: none;">
-                <div>
-                    <a class="watchEpisode" itemprop="url" href="/redirect/3595798" target="_blank">
-                        <i class="icon Filemoon" title="Hoster Filemoon"></i>
-                        <h4>Filemoon</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-            <li class="col-md-3 col-xs-12 col-sm-6 episodeLink3682483" data-lang-key="3" data-link-id="3682483" data-link-target="/redirect/3682483" data-external-embed="false" style="display: none;">
-                <div>
-                    <a class="watchEpisode" itemprop="url" href="/redirect/3682483" target="_blank">
-                        <i class="icon Vidmoly" title="Hoster Vidmoly"></i>
-                        <h4>Vidmoly</h4>
-                        <div class="hosterSiteVideoButton">Video öffnen</div>
-                    </a>
-                    <span>
-                    </span>
-                </div>
-            </li>
-        </ul>
-        """
-
-        result = defaultdict(dict)
-
-        # Pattern to find <li data-lang-key="...">...</li>
-        li_pattern = re.compile(
-            r'<li\s+[^>]*data-lang-key="(?P<key>\d+)"[^>]*>(?P<content>.*?)</li>',
-            re.DOTALL,
-        )
-        # Pattern to find <h4>Provider</h4>
-        h4_pattern = re.compile(r"<h4>(.*?)</h4>", re.DOTALL)
-        # Pattern to find <a class="watchEpisode" href="...">
-        a_pattern = re.compile(
-            r'<a\s+[^>]*class="watchEpisode"[^>]*href="([^"]+)"', re.DOTALL
-        )
-
-        for match in li_pattern.finditer(self._html):
-            lang_key = match.group("key")
-            if lang_key not in LANG_KEY_MAP:
-                continue
-
-            audio, subtitles = LANG_KEY_MAP[lang_key]
-            content = match.group("content")
-
-            # Extract provider name
-            h4_match = h4_pattern.search(content)
-            if not h4_match:
-                continue
-            provider = h4_match.group(1).strip()
-
-            # Extract URL
-            a_match = a_pattern.search(content)
-            if not a_match:
-                continue
-            href = a_match.group(1)
-
-            # Build absolute URL
-            parsed_url = urlparse(self.url)
-            domain = f"{parsed_url.scheme}://{parsed_url.netloc}"
-            url = f"{domain}{href}"
-
-            result[(audio, subtitles)][provider] = url
-
-        return dict(result)
+        """Group the site's hoster buttons by their audio and subtitle track."""
+        providers = defaultdict(dict)
+        for button in player_buttons(self._html):
+            language = LANG_KEY_MAP.get(button.get("data-language-id"))
+            path = button["data-play-url"]
+            if language and path.startswith("/r?"):
+                providers[language][button["data-provider-name"]] = urljoin(
+                    self.url, path
+                )
+        return dict(providers)
 
     def __extract_is_movie(self):
         """

@@ -1,9 +1,19 @@
+from argparse import ArgumentParser
+
 from aniworld.config import Audio, Subtitles
 from aniworld.models import SerienstreamEpisode
 
 episode_url = "https://serienstream.to/serie/american-horror-story-die-dunkle-seite-in-dir/staffel-1/episode-1"
 
-episode = SerienstreamEpisode(episode_url)
+parser = ArgumentParser(description="Inspect a SerienStream episode.")
+parser.add_argument(
+    "--resolve", action="store_true", help="Resolve the selected stream."
+)
+args = parser.parse_args()
+
+episode = SerienstreamEpisode(
+    episode_url, selected_language="German Dub", selected_provider="VOE"
+)
 
 print("=== EPISODE INFO ===")
 print("URL:", episode.url)
@@ -14,9 +24,9 @@ print("Provider Data:", episode.provider_data)
 print("Selected Path:", episode.selected_path)
 print("Selected Language:", episode.selected_language)
 print("Selected Provider:", episode.selected_provider)
-print("Redirect URL:", episode.redirect_url)
-print("Provider URL:", episode.provider_url)
-print("Stream URL:", episode.stream_url)
+if args.resolve:
+    print("Provider URL:", episode.provider_url)
+    print("Stream URL:", episode.stream_url)
 print("Base Folder:", episode._base_folder)
 print("Folder Path:", episode._folder_path)
 print("File Name:", episode._file_name)
@@ -38,7 +48,7 @@ language = (Audio.GERMAN, Subtitles.NONE)
 provider = "VOE"
 
 provider_link = episode.provider_link(language=language, provider=provider)
-print("Provider Link:", provider_link)
+print("Provider available:", provider_link is not None)
 
 # episode.download()
 # episode.watch()

@@ -1,14 +1,18 @@
 import re
-from html import unescape
+from functools import cached_property
+from urllib.parse import urljoin
 
 from ...config import (
+    ANIWORLD_EPISODE_PATTERN,
     ANIWORLD_SEASON_PATTERN,
-    GLOBAL_SESSION,
+    aniworld_page_url,
     logger,
     normalize_aniworld_url,
 )
 from ..common import run_each
+from ..common.http import get_html
 from .episode import AniworldEpisode
+from .markup import class_content, language_flags, text
 
 # Flag images in an episode row, in the order the web UI shows the badges.
 FLAG_LABELS = (
@@ -88,8 +92,7 @@ class AniworldSeason:
     def _html(self):
         if self.__html is None:
             logger.debug(f"fetching ({self.url})...")
-            resp = GLOBAL_SESSION.get(self.url)
-            self.__html = resp.text
+            self.__html = get_html(aniworld_page_url(self.url))
         return self.__html
 
     @property
@@ -171,198 +174,46 @@ class AniworldSeason:
 
         raise ValueError(f"Could not extract season number from URL: {self.url}")
 
-    def __extract_episode_languages(self):
-        """Read each row's flags without fetching every episode page."""
-        rows = re.findall(
-            r'<tr\b[^>]*itemtype="http://schema\.org/Episode".*?</tr>',
-            self._html,
-            re.DOTALL,
-        )
-        languages = {}
-        for row in rows:
-            href = re.search(r'href="([^"]*/(?:episode|film)-\d+)"', row)
-            if not href:
+    @cached_property
+    def _episode_rows(self):
+        rows = {}
+        for row in re.findall(r"<tr\b[^>]*>.*?</tr>", self._html, re.DOTALL):
+            match = re.search(r"""window\.location\s*=\s*['"]([^'"]+)['"]""", row)
+            if not match:
                 continue
-            url = href.group(1)
-            if url.startswith("/"):
-                url = "https://aniworld.to" + url
-            flags = set(re.findall(r"/public/img/([\w-]+)\.svg", row))
+            absolute_url = urljoin(self.url, match[1])
+            if not ANIWORLD_EPISODE_PATTERN.fullmatch(absolute_url):
+                continue
+            url = normalize_aniworld_url(absolute_url)
+            if url.rsplit("/", 1)[0] == self.url:
+                rows[url] = row
+        return rows
+
+    def __extract_episode_languages(self):
+        """Read the language badges from each episode row."""
+        languages = {}
+        for url, row in self._episode_rows.items():
+            flags = set(language_flags(row))
             languages[url] = tuple(
                 label for flag, label in FLAG_LABELS if flag in flags
             )
         return languages
 
     def __extract_episodes(self):
-        """
-            <tbody id="season1">
-            <tr class="" data-episode-id="2311" data-episode-season-id="1" itemprop="episode" itemscope="" itemtype="http://schema.org/Episode">
-                <td class="season1EpisodeID">
-                    <meta itemprop="episodeNumber" content="1"><a itemprop="url" href="/anime/stream/goblin-slayer/staffel-1/episode-1"> Folge 1 </a>
-                </td>
-                <td class="seasonEpisodeTitle"><a href="/anime/stream/goblin-slayer/staffel-1/episode-1"> <strong>Das Schicksal der Abenteurer</strong> - <span>The Fate of Particular Adventurers</span> </a></td>
-                <td><a href="/anime/stream/goblin-slayer/staffel-1/episode-1"> <i class="icon VOE" title="VOE"></i><i class="icon Filemoon" title="Filemoon"></i><i class="icon Vidmoly" title="Vidmoly"></i> </a></td>
-                <td class="editFunctions"><a href="/anime/stream/goblin-slayer/staffel-1/episode-1"> <img class="flag" src="/public/img/german.svg" alt="Deutsche Sprache, Flagge" title="Deutsch/German"> <img class="flag" src="/public/img/japanese-german.svg" alt="Deutsche Flagge, Untertitel, Flagge" title="Mit deutschem Untertitel"> <img class="flag" src="/public/img/japanese-english.svg" alt="Englische Sprache, Flagge" title="Englisch"> </a></td>
-            </tr>
-            <tr class="" data-episode-id="2312" data-episode-season-id="2" itemprop="episode" itemscope="" itemtype="http://schema.org/Episode">
-                <td class="season1EpisodeID">
-                    <meta itemprop="episodeNumber" content="2"><a itemprop="url" href="/anime/stream/goblin-slayer/staffel-1/episode-2"> Folge 2 </a>
-                </td>
-                <td class="seasonEpisodeTitle"><a href="/anime/stream/goblin-slayer/staffel-1/episode-2"> <strong>Dämonentöter</strong> - <span>Goblin Slayer</span> </a></td>
-                <td><a href="/anime/stream/goblin-slayer/staffel-1/episode-2"> <i class="icon VOE" title="VOE"></i><i class="icon Filemoon" title="Filemoon"></i><i class="icon Vidmoly" title="Vidmoly"></i> </a></td>
-                <td class="editFunctions"><a href="/anime/stream/goblin-slayer/staffel-1/episode-2"> <img class="flag" src="/public/img/german.svg" alt="Deutsche Sprache, Flagge" title="Deutsch/German"> <img class="flag" src="/public/img/japanese-german.svg" alt="Deutsche Flagge, Untertitel, Flagge" title="Mit deutschem Untertitel"> <img class="flag" src="/public/img/japanese-english.svg" alt="Englische Sprache, Flagge" title="Englisch"> </a></td>
-            </tr>
-            <tr class="" data-episode-id="2313" data-episode-season-id="3" itemprop="episode" itemscope="" itemtype="http://schema.org/Episode">
-                <td class="season1EpisodeID">
-                    <meta itemprop="episodeNumber" content="3"><a itemprop="url" href="/anime/stream/goblin-slayer/staffel-1/episode-3"> Folge 3 </a>
-                </td>
-                <td class="seasonEpisodeTitle"><a href="/anime/stream/goblin-slayer/staffel-1/episode-3"> <strong>Unerwarteter Besuch</strong> - <span>Unexpected Visitors</span> </a></td>
-                <td><a href="/anime/stream/goblin-slayer/staffel-1/episode-3"> <i class="icon VOE" title="VOE"></i><i class="icon Filemoon" title="Filemoon"></i><i class="icon Vidmoly" title="Vidmoly"></i> </a></td>
-                <td class="editFunctions"><a href="/anime/stream/goblin-slayer/staffel-1/episode-3"> <img class="flag" src="/public/img/german.svg" alt="Deutsche Sprache, Flagge" title="Deutsch/German"> <img class="flag" src="/public/img/japanese-german.svg" alt="Deutsche Flagge, Untertitel, Flagge" title="Mit deutschem Untertitel"> <img class="flag" src="/public/img/japanese-english.svg" alt="Englische Sprache, Flagge" title="Englisch"> </a></td>
-            </tr>
-            ...
-        </tbody>
-        """
-        logger.debug("extracting episodes...")
-
-        html = self._html
-        episodes = []
-
-        marker = 'itemtype="http://schema.org/Episode"'
-        pos = 0
-
-        while True:
-            pos = html.find(marker, pos)
-            if pos == -1:
-                break
-
-            tr_start = html.rfind("<tr", 0, pos)
-            tr_end = html.find("</tr>", pos)
-            if tr_start == -1 or tr_end == -1:
-                break
-
-            tr_html = html[tr_start:tr_end]
-
-            # Episode number - different extraction for movies vs episodes
-            ep_num = None
-            if self.are_movies:
-                # For movies, extract from data-episode-season-id or film-X URL
-                data_season_id_pos = tr_html.find("data-episode-season-id")
-                if data_season_id_pos != -1:
-                    id_start = tr_html.find('"', data_season_id_pos) + 1
-                    id_end = tr_html.find('"', id_start)
-                    try:
-                        ep_num = int(tr_html[id_start:id_end])
-                    except ValueError:
-                        pass
-
-                # Fallback: extract from film-X in URL
-                if ep_num is None:
-                    href_pos = tr_html.find("film-")
-                    if href_pos != -1:
-                        num_start = href_pos + 5  # after 'film-'
-                        num_end = tr_html.find('"', num_start)
-                        if num_end == -1:
-                            num_end = tr_html.find("<", num_start)
-                        try:
-                            ep_num = int(tr_html[num_start:num_end])
-                        except ValueError:
-                            pass
-            else:
-                # For regular episodes, extract from meta tag
-                meta_pos = tr_html.find('itemprop="episodeNumber"')
-                if meta_pos != -1:
-                    c_start = tr_html.find('content="', meta_pos) + 9
-                    c_end = tr_html.find('"', c_start)
-                    ep_num = int(tr_html[c_start:c_end])
-
-            # Episode URL - different extraction for movies vs episodes
-            ep_url = None
-            if self.are_movies:
-                # For movies, look for any href containing "film-"
-                href_pos = tr_html.find("film-")
-                if href_pos != -1:
-                    h_start = tr_html.rfind('href="', 0, href_pos) + 6
-                    h_end = tr_html.find('"', h_start)
-                    ep_url = tr_html[h_start:h_end]
-                    if ep_url.startswith("/"):
-                        ep_url = "https://aniworld.to" + ep_url
-            else:
-                # For regular episodes, look for itemprop="url"
-                url_pos = tr_html.find('itemprop="url"')
-                if url_pos != -1:
-                    h_start = tr_html.find('href="', url_pos) + 6
-                    h_end = tr_html.find('"', h_start)
-                    ep_url = tr_html[h_start:h_end]
-                    if ep_url.startswith("/"):
-                        ep_url = "https://aniworld.to" + ep_url
-
-            # Titles - different handling for movies vs episodes
-            title_de = None
-            title_en = None
-
-            # Titles are sliced straight out of the HTML, so entities like
-            # &#039; have to be decoded here or they end up in the UI as-is.
-            if self.are_movies:
-                # For movies, title is usually in span, strong tag is empty
-                span_start = tr_html.find("<span>")
-                if span_start != -1:
-                    span_start += 6
-                    span_end = tr_html.find("</span>", span_start)
-                    title_en = unescape(tr_html[span_start:span_end]).strip()
-                    # For movies, use English title as German title since strong is empty
-                    title_de = title_en
-            else:
-                # For regular episodes, German title is in strong, English in span
-                s_start = tr_html.find("<strong>")
-                if s_start != -1:
-                    s_start += 8
-                    s_end = tr_html.find("</strong>", s_start)
-                    title_de = unescape(tr_html[s_start:s_end]).strip()
-
-                span_start = tr_html.find("<span>")
-                if span_start != -1:
-                    span_start += 6
-                    span_end = tr_html.find("</span>", span_start)
-                    title_en = unescape(tr_html[span_start:span_end]).strip()
-
-            if ep_url:
-                # For movies, ep_num might be None, but we can still create the episode object
-                # The AniworldEpisode class should handle None episode_number appropriately
-                episodes.append(
-                    AniworldEpisode(
-                        series=self.series,
-                        season=self,
-                        url=ep_url,
-                        episode_number=ep_num,
-                        title_de=title_de,
-                        title_en=title_en,
-                    )
-                )
-
-            pos = tr_end
-
-        return episodes
+        return [
+            AniworldEpisode(
+                url,
+                series=self.series,
+                season=self,
+                title_de=text(class_content(row, "strong", "episode-title-ger"))
+                or None,
+                title_en=text(class_content(row, "span", "episode-title-eng")) or None,
+            )
+            for url, row in self._episode_rows.items()
+        ]
 
     def __extract_episode_count(self):
-        """
-        Counts episodes by counting episode markers in HTML without full extraction
-        """
-        logger.debug("counting episodes...")
-
-        html = self._html
-
-        marker = 'itemtype="http://schema.org/Episode"'
-        count = 0
-        pos = 0
-
-        while True:
-            pos = html.find(marker, pos)
-            if pos == -1:
-                break
-            count += 1
-            pos += 1
-
-        return count
+        return len(self._episode_rows)
 
     def download(self):
         # One failed episode must not abandon the rest of the batch.

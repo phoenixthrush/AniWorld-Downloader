@@ -138,7 +138,7 @@ def test_direct_episode_pages(model, title, expected):
     cls, base = model
     episode = cls(f"{base}/staffel-2/episode-1")
     if cls is AniworldEpisode:
-        html = f'<small class="episodeEnglishTitle">{title}</small>'
+        html = f'<span class="episode-title__alt">{title}</span>'
     else:
         html = f'<h2 class="h4 mb-1">\n S02E01:\n Deutscher Titel ({title}) \n</h2>'
     setattr(episode, f"_{cls.__name__}__html", html)
@@ -160,10 +160,9 @@ def test_season_metadata_supplies_numbers_without_episode_fetches(site):
         series = AniworldSeries("https://aniworld.to/anime/stream/example")
         season = AniworldSeason(f"{series.url}/staffel-2", series=series)
         season._AniworldSeason__html = """
-            <tr itemtype="http://schema.org/Episode">
-              <td><meta itemprop="episodeNumber" content="1">
-                <a itemprop="url" href="/anime/stream/example/staffel-2/episode-1">1</a></td>
-              <td><strong>Deutsch</strong><span>Title &#91;Episode 062&#93;</span></td>
+            <tr class="episode-row" onclick="window.location='/anime/example/staffel-2/episode-1'">
+              <td><strong class="episode-title-ger">Deutsch</strong>
+                <span class="episode-title-eng">Title &#91;Episode 062&#93;</span></td>
             </tr>"""
     else:
         series = SerienstreamSeries("https://serienstream.to/serie/example")

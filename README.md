@@ -118,8 +118,10 @@ aniworld "SUPPORTED_URL"
 To choose a language and provider without opening the menu:
 
 ```bash
-aniworld --no-menu --language "German Dub" --provider VOE "https://aniworld.to/anime/stream/example/staffel-1/episode-1"
+aniworld --no-menu --language "German Dub" --provider VOE "https://aniworld.to/anime/highschool-dxd/staffel-1/episode-1"
 ```
+
+If the browser opens for AniWorld or SerienStream, select the requested provider and language, complete verification, and continue in the player. In the Web UI, do this through **Solve captcha** in the queue.
 
 For all options, more examples, or your installed version:
 

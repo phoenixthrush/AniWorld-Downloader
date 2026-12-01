@@ -11,13 +11,18 @@ BASE = "https://aniworld.to/anime/stream/example"
 
 
 def row(path, *flags):
-    images = "".join(
-        f'<img class="flag" src="/public/img/{flag}.svg">' for flag in flags
-    )
+    chips = []
+    for flag in flags:
+        audio, *subtitles = flag.split("-")
+        language = subtitles[0] if subtitles else audio
+        kind = "sub" if subtitles else "dub"
+        chips.append(
+            f'<span class="lang-chip lang-chip--{kind}">'
+            f'<svg><use href="#icon-flag-{language}"></use></svg></span>'
+        )
     return f"""
-        <tr data-episode-id="1" itemprop="episode" itemscope="" itemtype="http://schema.org/Episode">
-          <td><meta itemprop="episodeNumber" content="1"><a itemprop="url" href="{path}"> Folge </a></td>
-          <td class="editFunctions"><a href="{path}">{images}</a></td>
+        <tr class="episode-row" onclick="window.location='{path}'">
+          <td class="episode-language-cell">{"".join(chips)}</td>
         </tr>"""
 
 
@@ -25,14 +30,14 @@ def test_each_row_keeps_its_own_languages():
     season = AniworldSeason(f"{BASE}/staffel-1")
     season._AniworldSeason__html = (
         row(
-            "/anime/stream/example/staffel-1/episode-1",
+            "/anime/example/staffel-1/episode-1",
             "german",
             "japanese-german",
             "japanese-english",
         )
-        + row("/anime/stream/example/staffel-1/episode-2", "japanese-german")
+        + row("/anime/example/staffel-1/episode-2", "japanese-german")
         + row(
-            "/anime/stream/example/staffel-1/episode-3",
+            "/anime/example/staffel-1/episode-3",
             "japanese-english",
             "japanese-german",
         )
@@ -46,7 +51,7 @@ def test_each_row_keeps_its_own_languages():
 
 def test_movie_rows_are_keyed_by_their_film_url():
     season = AniworldSeason(f"{BASE}/filme")
-    season._AniworldSeason__html = row("/anime/stream/example/filme/film-1", "german")
+    season._AniworldSeason__html = row("/anime/example/staffel-0/episode-1", "german")
     assert season.episode_languages == {f"{BASE}/filme/film-1": ("German Dub",)}
 
 

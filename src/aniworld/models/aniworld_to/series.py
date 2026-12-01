@@ -1,13 +1,16 @@
 import re
-from html import unescape
+from functools import cached_property
+from urllib.parse import urljoin
 
 from ...config import (
     ANIWORLD_SERIES_PATTERN,
-    GLOBAL_SESSION,
+    aniworld_page_url,
     logger,
     normalize_aniworld_url,
 )
 from ..common import clean_title
+from ..common.http import get_html
+from .markup import attributes, class_content, text
 from .season import AniworldSeason
 
 
@@ -17,14 +20,14 @@ class AniworldSeries:
 
     Parameters:
         url:    Required. Must be a valid AniWorld series URL,
-                e.g. https://aniworld.to/anime/stream/highschool-dxd
+                e.g. https://aniworld.to/anime/highschool-dxd
 
     Attributes (Example):
         url:            "https://aniworld.to/anime/stream/highschool-dxd"
         title:          "Highschool DxD"
         title_cleaned:  "Highschool DxD"
         description:    "Oberschüler Issei Hyodo findet einfach keine Freundin [...]"
-        genres:         ["Actionkomödie", "Action", "Ecchi", "EngSub", "Ger", "GerSub", "Harem", "Komödie", "Romanze"]
+        genres:         ["Actionkomödie", "Action", "Ecchi", "Harem", "Komödie", "Romanze"]
         release_year:   "2012-2018"
         poster_url:     "https://aniworld.to/public/img/cover/highschool-dxd-stream-cover-iepoc76t56fF6faMuE6yOo3f4RrvQW3a_220x330.jpg"
         directors:      ["Tetsuya Yanagisawa"]
@@ -32,8 +35,8 @@ class AniworldSeries:
         producer:       "TNK"
         country:        "Japan"
         age_rating:     "16"
-        rating:         "4/5"
-        imdb:           "tt1596341"
+        rating:         "94%"
+        imdb:           "tt2230051"
         mal_id:         [8074] # TODO: Highschool DxD entries broken yet others prob non nsfw work
         has_movies:     true
         seasons:        [<aniworld.models.aniworld_to.season.AniworldSeason object at 0x10afe5fd0>, [...]]
@@ -98,8 +101,7 @@ class AniworldSeries:
     def _html(self):
         if self.__html is None:
             logger.debug(f"fetching ({self.url})...")
-            resp = GLOBAL_SESSION.get(self.url)
-            self.__html = resp.text
+            self.__html = get_html(aniworld_page_url(self.url))
         return self.__html
 
     @property
@@ -213,505 +215,110 @@ class AniworldSeries:
 
         return get_all_seasons_by_query(self.title)
 
-    def __extract_title(self):
-        """
-        <div class="series-title">
-            <h1 itemprop="name" title="Animes Stream: 哥布林猎人, Goburin Sureiyā, 고블린슬레이어, Goblin Katili" data-alternativetitles="哥布林猎人, Goburin Sureiyā, 고블린슬레이어, Goblin Katili"><span>Goblin Slayer</span></h1>
-            <small> (<span itemprop="startDate"><a href="https://aniworld.to/animes/jahr/2018">2018</a></span> - <span itemprop="endDate"><a href="https://aniworld.to/animes/jahr/2023">2023</a></span>)</small>
-            <div title="Empfohlene Altersfreigabe: 16 Jahre" data-fsk="16" class="fsk fsk16">Ab: <span>16</span></div>
-            <a href="https://www.imdb.com/title/tt8690728" title="IMDB ID: " data-imdb="tt8690728" class="imdb-link" target="_blank" rel="noopener">IMDB</a>
-        </div>
-        """
-        logger.debug("extracting title...")
+    @cached_property
+    def _series_meta(self):
+        return class_content(self._html, "p", "series-hero__meta")
 
-        html = self._html
+    @cached_property
+    def _series_details(self):
+        details = class_content(self._html, "div", "series-desc__extra")
+        groups = {}
+        for key, label in re.findall(
+            r'<a\b[^>]*href="/(regisseur|schauspieler|produzent|land)/[^"]+"[^>]*>(.*?)</a>',
+            details,
+            re.DOTALL,
+        ):
+            groups.setdefault(key, []).append(text(label))
+        return groups
 
-        start = html.find('<div class="series-title">')
-        if start == -1:
-            return None
-
-        span_start = html.find("<span>", start)
-        span_end = html.find("</span>", span_start)
-
-        if span_start == -1 or span_end == -1:
-            return None
-
-        title = html[span_start + len("<span>") : span_end].strip()
-        title = unescape(title)
-
-        return title
-
-    def __extract_description(self):
-        """
-        <p class="seri_des" itemprop="accessibilitySummary" data-description-type="review" data-full-description="Goblins - die schwächsten aller Monster. Mit der Stärke und dem Verstand von kleinen Kindern ausgestattet, können sie lediglich ihre immerwährende Überzahl zu ihren Stärken zählen. Doch so dumm die Goblins auch sein mögen, sie sind keine Narren und ihr kindliches Denken schlägt schnell ins Grausame und Brutale um, wenn sie glauben, dass ihnen Unrecht geschieht. Eine junge Priesterin, gerade einmal 15 Jahre alt, beschließt, ihren Tempel zu verlassen und als Abenteuerin die Welt etwas sicherer zu machen. Jeder fängt klein an und so schließt sie sich spontan einer Gruppe Abenteurer an, die gerade einen Quest angenommen hat, der sie gegen eben diese schwächsten aller Monster führt: Ein paar Mädchen wurden von Goblins entführt und bevor diese zu deren Spielzeugen werden, gilt es, die Goblins zu töten und die Mädchen zu retten!">Goblins - die schwächsten aller Monster. Mit der Stärke und dem Verstand von kleinen Kindern ausgestattet, können sie lediglich ihre immerwährende Überzahl zu ihren Stärken zählen. Doch so dumm die Goblins auch sein mögen, sie sind keine Narren und ihr kindliches Denken schlägt schnell ins...<span class="showMore">mehr anzeigen</span></p>
-        """
-        logger.debug("extracting description...")
-
-        html = self._html
-
-        marker = 'class="seri_des"'
-        start = html.find(marker)
-        if start == -1:
-            return None
-
-        attr = 'data-full-description="'
-        attr_start = html.find(attr, start)
-        if attr_start == -1:
-            return None
-
-        value_start = attr_start + len(attr)
-        value_end = html.find('"', value_start)
-        if value_end == -1:
-            return None
-
-        description = html[value_start:value_end].strip()
-        return description
-
-    def __extract_genres(self):
-        """
-        <div class="genres">
-            <ul data-main-genre="action">
-                <li><a href="/genre/action" class="genreButton clearbutton" itemprop="genre">Action</a></li>
-                <li><a href="/genre/abenteuer" class="genreButton clearbutton" itemprop="genre">Abenteuer</a></li>
-                <li><a href="/genre/drama" class="genreButton clearbutton" itemprop="genre">Drama</a></li>
-                <li><a href="/genre/engsub" class="genreButton clearbutton" itemprop="genre">EngSub</a></li>
-                <li><a href="/genre/fantasy" class="genreButton clearbutton" itemprop="genre">Fantasy</a></li>
-                <li><a href="/genre/ger" class="genreButton clearbutton" itemprop="genre">Ger</a></li>
-                <li><a href="/genre/gersub" class="genreButton clearbutton" itemprop="genre">GerSub</a></li>
-                <li><button class="hiddenArea">+ 2</button></li>
-                <li><a href="/genre/horror" class="genreButton clearbutton" itemprop="genre">Horror</a></li>
-                <li><a href="/genre/psychodrama" class="genreButton clearbutton" itemprop="genre">Psychodrama</a></li>
-            </ul>
-        </div>
-        """
-        logger.debug("extracting genres...")
-
-        html = self._html
-
-        genres = []
-
-        block_start = html.find('<div class="genres">')
-        if block_start == -1:
-            return genres
-
-        ul_start = html.find("<ul", block_start)
-        ul_end = html.find("</ul>", ul_start)
-        if ul_start == -1 or ul_end == -1:
-            return genres
-
-        ul_html = html[ul_start:ul_end]
-
-        search_pos = 0
-        marker = 'itemprop="genre"'
-
-        while True:
-            pos = ul_html.find(marker, search_pos)
-            if pos == -1:
-                break
-
-            text_start = ul_html.find(">", pos) + 1
-            text_end = ul_html.find("</a>", text_start)
-
-            if text_start == -1 or text_end == -1:
-                break
-
-            genre = ul_html[text_start:text_end].strip()
-            genres.append(genre)
-
-            search_pos = text_end
-
-        return genres
-
-    def __extract_release_year(self):
-        """
-        <div class="series-title">
-            <h1 itemprop="name" title="Animes Stream: 哥布林猎人, Goburin Sureiyā, 고블린슬레이어, Goblin Katili" data-alternativetitles="哥布林猎人, Goburin Sureiyā, 고블린슬레이어, Goblin Katili"><span>Goblin Slayer</span></h1>
-            <small> (<span itemprop="startDate"><a href="https://aniworld.to/animes/jahr/2018">2018</a></span> - <span itemprop="endDate"><a href="https://aniworld.to/animes/jahr/2023">2023</a></span>)</small>
-            <div title="Empfohlene Altersfreigabe: 16 Jahre" data-fsk="16" class="fsk fsk16">Ab: <span>16</span></div>
-            <a href="https://www.imdb.com/title/tt8690728" title="IMDB ID: " data-imdb="tt8690728" class="imdb-link" target="_blank" rel="noopener">IMDB</a>
-        </div>
-        """
-        logger.debug("extracting release year…")
-
-        html = self._html
-
-        div_start = html.find('<div class="series-title">')
-        if div_start == -1:
-            return None
-
-        div_end = html.find("</div>", div_start)
-        if div_end == -1:
-            return None
-
-        block = html[div_start:div_end]
-
-        small_start = block.find("<small>")
-        if small_start == -1:
-            return None
-
-        small_end = block.find("</small>", small_start)
-        if small_end == -1:
-            return None
-
-        small_block = block[small_start:small_end]
-
-        def extract_year(marker):
-            pos = small_block.find(marker)
-            if pos == -1:
-                return None
-
-            href_pos = small_block.find('href="', pos)
-            if href_pos == -1:
-                return None
-
-            href_start = href_pos + len('href="')
-            href_end = small_block.find('"', href_start)
-            href = small_block[href_start:href_end]
-
-            year = href.rstrip("/").split("/")[-1]
-            return year if year.isdigit() else None
-
-        start_year = extract_year('itemprop="startDate"')
-        if not start_year:
-            return None
-
-        end_year = extract_year('itemprop="endDate"')
-        if not end_year:
-            return start_year
-
-        return f"{start_year}-{end_year}"
-
-    def __extract_poster_url(self):
-        """
-        <div class="seriesCoverBox"><img src="/public/img/cover/sentenced-to-be-a-hero-stream-cover-R6nfhysg9tvuw9XnflBmesyEmaLPrtp1_220x330.png" data-src="/public/img/cover/sentenced-to-be-a-hero-stream-cover-R6nfhysg9tvuw9XnflBmesyEmaLPrtp1_220x330.png" alt="Sentenced to Be a Hero, Cover, HD, Anime Stream, ganze Folge" itemprop="image" title="Cover Sentenced to Be a Hero AniWorld" class="loaded" data-was-processed="true"><noscript><img src="/public/img/cover/sentenced-to-be-a-hero-stream-cover-R6nfhysg9tvuw9XnflBmesyEmaLPrtp1_220x330.png" alt="Sentenced to Be a Hero, Cover, HD, Anime Stream, ganze Folge" itemprop="image" title="Cover Sentenced to Be a Hero AniWorld"></noscript></div>
-        """
-        logger.debug("extracting poster url...")
-
-        html = self._html
-
-        box_start = html.find('<div class="seriesCoverBox">')
-        if box_start == -1:
-            return None
-
-        img_start = html.find("<img", box_start)
-        if img_start == -1:
-            return None
-
-        attr = 'data-src="'
-        src_start = html.find(attr, img_start)
-
-        if src_start != -1:
-            value_start = src_start + len(attr)
-            value_end = html.find('"', value_start)
-            rel_url = html[value_start:value_end].strip()
-        else:
-            attr = 'src="'
-            src_start = html.find(attr, img_start)
-            if src_start == -1:
-                return None
-            value_start = src_start + len(attr)
-            value_end = html.find('"', value_start)
-            rel_url = html[value_start:value_end].strip()
-
-        return f"https://aniworld.to{rel_url}"
-
-    def __extract_directors(self):
-        """
-        <li class="seriesDirector"><strong>Regisseure:</strong>
-            <ul>
-                <li itemprop="director" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/regisseur/mitsutoshi-ogura" itemprop="url"><span itemprop="name">Mitsutoshi Ogura</span></a></li>
-                <li itemprop="director" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/regisseur/noritomo-isogai" itemprop="url"><span itemprop="name">Noritomo Isogai</span></a></li>
-            </ul>
-            <div class="cf"></div>
-        </li>
-        """
-        logger.debug("extracting directors...")
-
-        html = self._html
-
-        block_start = html.find('<li class="seriesDirector">')
-        if block_start == -1:
+    @cached_property
+    def _season_urls(self):
+        nav = re.search(
+            r'<nav\b[^>]*\bid="season-nav"[^>]*>(.*?)</nav>', self._html, re.DOTALL
+        )
+        if not nav:
             return []
-
-        block_end = html.find("</li>", block_start)
-        if block_end == -1:
-            return []
-
-        block = html[block_start:block_end]
-
-        directors = []
-        search_pos = 0
-        marker = 'itemprop="name"'
-
-        while True:
-            pos = block.find(marker, search_pos)
-            if pos == -1:
-                break
-
-            name_start = block.find(">", pos) + 1
-            name_end = block.find("</span>", name_start)
-
-            if name_start == -1 or name_end == -1:
-                break
-
-            name = block[name_start:name_end].strip()
-            directors.append(name)
-
-            search_pos = name_end
-
-        return directors
-
-    def __extract_actors(self):
-        """
-        <li><strong style="float: left;" class="seriesActor">Schauspieler:</strong>
-            <ul class="showHiddenArea">
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/yichir-umehara" itemprop="url"><span itemprop="name">Yūichirō Umehara</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/yui-ogura" itemprop="url"><span itemprop="name">Yui Ogura</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/yuichi-nakamura" itemprop="url"><span itemprop="name">Yuichi Nakamura</span></a></li>
-                <li><button class="hiddenArea" style="display: none;"> &amp; 7 weitere</button></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/tomokazu-sugita" itemprop="url"><span itemprop="name">Tomokazu Sugita</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/nao-touyama" itemprop="url"><span itemprop="name">Nao Touyama</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/yoko-hikasa" itemprop="url"><span itemprop="name">Yoko Hikasa</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/aya-endo" itemprop="url"><span itemprop="name">Aya Endo</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/maaya-uchida" itemprop="url"><span itemprop="name">Maaya Uchida</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/yuka-iguchi" itemprop="url"><span itemprop="name">Yuka Iguchi</span></a></li>
-                <li itemprop="actor" itemscope="" itemtype="http://schema.org/Person"><a href="/animes/schauspieler/yoshitsugu-matsuoka" itemprop="url"><span itemprop="name">Yoshitsugu Matsuoka</span></a></li>
-            </ul>
-            <div class="cf"></div>
-        </li>
-        """
-        logger.debug("extracting actors...")
-
-        html = self._html
-
-        block_start = html.find('<strong style="float: left;" class="seriesActor">')
-        if block_start == -1:
-            return []
-
-        ul_start = html.find("<ul", block_start)
-        ul_end = html.find("</ul>", ul_start)
-        if ul_start == -1 or ul_end == -1:
-            return []
-
-        ul_html = html[ul_start:ul_end]
-
-        actors = []
-        search_pos = 0
-        marker = 'itemprop="name"'
-
-        while True:
-            pos = ul_html.find(marker, search_pos)
-            if pos == -1:
-                break
-
-            name_start = ul_html.find(">", pos) + 1
-            name_end = ul_html.find("</span>", name_start)
-
-            if name_start == -1 or name_end == -1:
-                break
-
-            name = ul_html[name_start:name_end].strip()
-            actors.append(name)
-
-            search_pos = name_end
-
-        return actors
-
-    def __extract_producer(self):
-        """
-        <li><strong style="float: left;" class="seriesProducer">Produzent:</strong>
-            <ul>
-                <li itemprop="creator" itemscope="" itemtype="http://schema.org/Organization"><a href="/animes/produzent/white-fox" itemprop="url"><span itemprop="name">White Fox</span></a></li>
-                <li itemprop="creator" itemscope="" itemtype="http://schema.org/Organization"><a href="/animes/produzent/lidenfilms" itemprop="url"><span itemprop="name">LIDENFILMS</span></a></li>
-            </ul>
-            <div class="cf"></div>
-        </li>
-        """
-        logger.debug("extracting producer...")
-
-        html = self._html
-
-        block_start = html.find('<strong style="float: left;" class="seriesProducer">')
-        if block_start == -1:
-            return None
-
-        ul_start = html.find("<ul", block_start)
-        ul_end = html.find("</ul>", ul_start)
-        if ul_start == -1 or ul_end == -1:
-            return None
-
-        ul_html = html[ul_start:ul_end]
-
-        producers = []
-        search_pos = 0
-        marker = 'itemprop="name"'
-
-        while True:
-            pos = ul_html.find(marker, search_pos)
-            if pos == -1:
-                break
-
-            name_start = ul_html.find(">", pos) + 1
-            name_end = ul_html.find("</span>", name_start)
-            if name_start == -1 or name_end == -1:
-                break
-
-            producers.append(ul_html[name_start:name_end].strip())
-            search_pos = name_end
-
-        return ", ".join(producers) if producers else None
-
-    def __extract_country(self):
-        """
-        <li><strong style="float: left;" class="seriesCountry">Land:</strong>
-            <ul>
-                <li data-content-type="country" itemprop="countryOfOrigin" itemscope="" itemtype="http://schema.org/Country"><a href="/animes/aus/japan" itemprop="url"><span itemprop="name">Japan</span></a></li>
-            </ul>
-            <div class="cf"></div>
-        </li>
-        """
-        logger.debug("extracting country...")
-
-        html = self._html
-
-        block_start = html.find('<strong style="float: left;" class="seriesCountry">')
-        if block_start == -1:
-            return None
-
-        ul_start = html.find("<ul", block_start)
-        ul_end = html.find("</ul>", ul_start)
-        if ul_start == -1 or ul_end == -1:
-            return None
-
-        ul_html = html[ul_start:ul_end]
-
-        marker = 'itemprop="name"'
-        pos = ul_html.find(marker)
-        if pos == -1:
-            return None
-
-        name_start = ul_html.find(">", pos) + 1
-        name_end = ul_html.find("</span>", name_start)
-        if name_start == -1 or name_end == -1:
-            return None
-
-        return ul_html[name_start:name_end].strip()
-
-    def __extract_age_rating(self):
-        """
-        <div title="Empfohlene Altersfreigabe: 16 Jahre" data-fsk="16" class="fsk fsk16">Ab: <span>16</span></div>
-        """
-        logger.debug("extracting age rating...")
-
-        html = self._html
-
-        marker = 'data-fsk="'
-        pos = html.find(marker)
-        if pos == -1:
-            return None
-
-        start = pos + len(marker)
-        end = html.find('"', start)
-        if end == -1:
-            return None
-
-        return html[start:end].strip()
-
-    def __extract_rating(self):
-        logger.debug("extracting rating...")
-
-        html = self._html
-
-        marker_value = 'itemprop="ratingValue"'
-        pos_value = html.find(marker_value)
-        if pos_value == -1:
-            return None
-
-        start_value = html.find(">", pos_value) + 1
-        end_value = html.find("</span>", start_value)
-        if start_value == -1 or end_value == -1:
-            return None
-
-        rating_value = html[start_value:end_value].strip()
-
-        marker_best = 'itemprop="bestRating"'
-        pos_best = html.find(marker_best)
-        if pos_best == -1:
-            return rating_value  # fallback
-
-        start_best = html.find(">", pos_best) + 1
-        end_best = html.find("</span>", start_best)
-        if start_best == -1 or end_best == -1:
-            return rating_value
-
-        best_rating = html[start_best:end_best].strip()
-
-        return f"{rating_value}/{best_rating}"
-
-    def __extract_imdb(self):
-        """
-        Extract the IMDB ID from the series HTML
-        <a href="https://www.imdb.com/title/tt2230051" title="IMDB ID: " data-imdb="tt2230051" class="imdb-link" target="_blank" rel="noopener">IMDB</a>
-        """
-
-        match = re.search(r'data-imdb="(tt\d+)"', self._html)
-        if match:
-            return match.group(1)
-
-        return None
-
-    def __extract_movies(self):
-        """
-        Detects if the series has movies by looking for the Filme link
-        <li><a href="/anime/stream/goblin-slayer/filme" title="Alle Filme">Filme</a></li>
-        """
-        logger.debug("checking for movies...")
-
-        html = self._html
-
-        # Look for the Filme link
-        marker = 'title="Alle Filme">Filme</a>'
-        pos = html.find(marker)
-        has_movies = pos != -1
-
-        logger.debug(f"Has movies: {has_movies}")
-        return has_movies
-
-    def __extract_seasons(self):
-        """
-        Extracts:
-          - Staffel-X seasons
-          - Optional /filme container (NOT a season)
-        """
-        logger.debug("extracting seasons...")
-
-        html = self._html
-
-        seasons = []
-        seen = set()
-
-        # -----------------------------
-        # Extract numbered seasons
-        # -----------------------------
-        staffel_matches = re.findall(
-            r'href="(/anime/stream/[^/]+/staffel-(\d+))"', html
+        slug = re.escape(self.url.rsplit("/", 1)[-1])
+        paths = re.findall(rf'href="(/anime/{slug}/staffel-\d+)"', nav[1])
+        return list(
+            dict.fromkeys(
+                normalize_aniworld_url(urljoin(self.url, path)) for path in paths
+            )
         )
 
-        for rel_url, num in staffel_matches:
-            url = "https://aniworld.to" + rel_url
-            if url in seen:
-                continue
-            seen.add(url)
-            seasons.append(AniworldSeason(url, series=self))
+    def __extract_title(self):
+        """Read the series name from the hero heading."""
+        return text(class_content(self._html, "h1", "series-hero__title")) or None
 
-        logger.debug(f"Found {len([s for s in seasons if not s.are_movies])} seasons")
+    def __extract_description(self):
+        """Read the synopsis from the description body."""
+        description = re.search(
+            r"<span\b[^>]*\bdata-desc-body\b[^>]*>(.*?)</span>", self._html, re.DOTALL
+        )
+        return text(description[1]) if description else None
 
-        if self.has_movies:
-            seasons.append(AniworldSeason(f"{self.url}/filme", series=self))
+    def __extract_genres(self):
+        """Read genre names from the series hero."""
+        return list(
+            dict.fromkeys(
+                text(label)
+                for label in re.findall(
+                    r'<a\b[^>]*href="/genre/[^"]+"[^>]*>(.*?)</a>',
+                    self._series_meta,
+                    re.DOTALL,
+                )
+            )
+        )
 
-        seasons.sort(key=lambda s: (s.are_movies, s.season_number or 0))
+    def __extract_release_year(self):
+        """Read the first and last release year, when present."""
+        years = re.findall(r'href="/jahr/(\d{4})"', self._series_meta)
+        return "-".join(dict.fromkeys(years)) or None
 
-        return seasons
+    def __extract_poster_url(self):
+        """Resolve the real poster image from the hero's lazy-loaded picture."""
+        poster = re.search(
+            r"<img\b[^>]*>", class_content(self._html, "div", "series-hero__poster")
+        )
+        if poster:
+            attrs = attributes(poster[0])
+            source = attrs.get("data-src") or attrs.get("src")
+            return urljoin(self.url, source) if source else None
+        return None
+
+    def __extract_directors(self):
+        return self._series_details.get("regisseur", [])
+
+    def __extract_actors(self):
+        return self._series_details.get("schauspieler", [])
+
+    def __extract_producer(self):
+        return ", ".join(self._series_details.get("produzent", [])) or None
+
+    def __extract_country(self):
+        return next(iter(self._series_details.get("land", [])), None)
+
+    def __extract_age_rating(self):
+        rating = re.search(r"\bFSK\s+(\d+)", self._series_meta)
+        return rating[1] if rating else None
+
+    def __extract_rating(self):
+        """Read the audience approval percentage shown by AniWorld."""
+        rating = re.search(r'title="(\d{1,3})\s*%\s+von\b', self._series_meta)
+        return f"{rating[1]}%" if rating else None
+
+    def __extract_imdb(self):
+        match = re.search(r"imdb\.com/title/(tt\d+)", self._series_meta)
+        return match[1] if match else None
+
+    def __extract_movies(self):
+        return any(url.endswith("/filme") for url in self._season_urls)
+
+    def __extract_seasons(self):
+        seasons = [AniworldSeason(url, series=self) for url in self._season_urls]
+        return sorted(
+            seasons, key=lambda season: (season.are_movies, season.season_number)
+        )
 
     def __extract_season_count(self):
         if self.has_movies:

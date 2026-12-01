@@ -300,14 +300,10 @@ class SerienstreamSeries:
         )
         match = pattern.search(self._html)
         if match:
-            raw_url = urljoin(self.url, match.group("url").strip())
-            parsed = urlparse(raw_url)
-            path = parsed.path
-            if parsed.query:
-                query = f"?{parsed.query}"
-            else:
-                query = ""
-            return f"http://186.2.175.5{path}" + query
+            poster = urlparse(urljoin(self.url, unescape(match["url"]).strip()))
+            return poster._replace(
+                scheme="https", netloc=urlparse(self.url).netloc
+            ).geturl()
 
         return None
 

@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from aniworld.config import GLOBAL_SESSION, STO_DOMAINS, STO_IP
+from aniworld.models.s_to import episode as sto_episode
 from aniworld.models.s_to import http
+from aniworld.playwright import captcha
 
 
 class FakeSession:
@@ -53,6 +55,60 @@ def test_empty_response_falls_back_to_next_domain():
         f"https://{STO_DOMAINS[1]}/suche?term=haunted+hotel",
     ]
     assert http.sto_host() == STO_DOMAINS[1]
+
+
+def test_browser_redirect_on_another_site_mirror_uses_episode_page(monkeypatch):
+    url = f"https://{STO_DOMAINS[0]}/serie/from/staffel-1/episode-1"
+    episode = sto_episode.SerienstreamEpisode(
+        url, selected_language="English Dub", selected_provider="VOE"
+    )
+    episode._SerienstreamEpisode__html = (
+        '<button data-play-url="/r?t=placeholder" '
+        'data-provider-name="VOE" data-language-label="Englisch"></button>'
+    )
+
+    def bridge(url):
+        http._active_idx = 1
+        return SimpleNamespace(
+            url=f"https://{STO_DOMAINS[1]}/r?t=placeholder",
+            text="type: 'frameBridge'",
+        )
+
+    monkeypatch.setattr(sto_episode, "sto_get", bridge)
+    calls = []
+
+    def verified(*args):
+        calls.append(args)
+        return "https://voe.sx/e/sample"
+
+    monkeypatch.setattr(captcha, "wait_for_player", verified)
+    assert episode.provider_url == "https://voe.sx/e/sample"
+    assert calls == [
+        (
+            f"https://{STO_DOMAINS[1]}/serie/from/staffel-1/episode-1",
+            "VOE",
+            "English Dub",
+            "2",
+        )
+    ]
+
+
+def test_provider_links_use_attributes_from_the_same_button(monkeypatch):
+    base = f"https://{STO_DOMAINS[0]}"
+    html = """
+        <button data-play-url="/r?t=incomplete"></button>
+        <button data-play-url="/r?t=english"
+                data-provider-name="VOE" data-language-label="Englisch"></button>
+        <button data-language-label='Deutsch' data-provider-name='Doodstream'
+                title="German > English" data-play-url='/r?t=german&amp;view=1'></button>
+    """
+    monkeypatch.setattr(sto_episode, "sto_get", FakeSession([(html, 200)]).get)
+    episode = sto_episode.SerienstreamEpisode(f"{base}/serie/from/staffel-1/episode-1")
+
+    assert episode.provider_link("English Dub", "VOE") == f"{base}/r?t=english"
+    assert (
+        episode.provider_link("German Dub", "Doodstream") == f"{base}/r?t=german&view=1"
+    )
 
 
 def test_invalid_body_rebuilds_the_calling_threads_session(monkeypatch):
