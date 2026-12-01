@@ -105,7 +105,7 @@ def _row(conn, sql, params=()):
 # ---------------------------------------------------------------------------
 # Schema
 # ---------------------------------------------------------------------------
-_SCHEMA = (
+_TABLES = (
     """
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,10 +117,6 @@ _SCHEMA = (
         sso_issuer TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
-    """,
-    """
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_sso_identity ON users (sso_issuer, sso_subject)
-    WHERE sso_issuer IS NOT NULL AND sso_subject IS NOT NULL
     """,
     """
     CREATE TABLE IF NOT EXISTS custom_paths (
@@ -158,7 +154,6 @@ _SCHEMA = (
         completed_at TEXT
     )
     """,
-    "CREATE INDEX IF NOT EXISTS idx_queue_status ON download_queue (status, position)",
     """
     CREATE TABLE IF NOT EXISTS autosync_exclusions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -186,6 +181,15 @@ _SCHEMA = (
         expires_at TEXT
     )
     """,
+)
+
+# Created after the migrations, since some cover columns that older databases lack.
+_INDEXES = (
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sso_identity ON users (sso_issuer, sso_subject)
+    WHERE sso_issuer IS NOT NULL AND sso_subject IS NOT NULL
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_queue_status ON download_queue (status, position)",
     "CREATE INDEX IF NOT EXISTS idx_api_key_hash ON api_keys (key_hash)",
 )
 
@@ -218,26 +222,28 @@ def init_db():
     if _initialized:
         return
     with session() as conn:
-        for statement in _SCHEMA:
+        # Serialize the column checks and schema changes across app instances.
+        conn.execute("BEGIN IMMEDIATE")
+        for statement in _TABLES:
             conn.execute(statement)
         for table, columns in _MIGRATIONS.items():
             existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             for column, spec in columns.items():
                 if column not in existing:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+        for statement in _INDEXES:
+            conn.execute(statement)
         conn.execute("UPDATE download_queue SET position = id WHERE position = 0")
+        _bootstrap_admin(conn)
     _initialized = True
-    _bootstrap_admin()
 
 
-def _bootstrap_admin():
-    """Create the admin account from env vars when the user table is empty."""
-    if has_any_admin():
-        return
+def _bootstrap_admin(conn):
+    """Create the configured admin account when there is no admin."""
     username = os.environ.get("ANIWORLD_WEB_ADMIN_USER", "").strip()
     password = os.environ.get("ANIWORLD_WEB_ADMIN_PASS", "").strip()
-    if username and password:
-        create_user(username, password, role="admin")
+    if username and password and _admin_count(conn) == 0:
+        _insert_user(conn, username, password, role="admin")
         logger.info("Created admin user '%s' from environment", username)
 
 
@@ -249,13 +255,17 @@ def has_any_admin():
         return _admin_count(conn) > 0
 
 
+def _insert_user(conn, username, password, role):
+    cur = conn.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+        (username, generate_password_hash(password), role),
+    )
+    return cur.lastrowid
+
+
 def create_user(username, password, role="user"):
     with session() as conn:
-        cur = conn.execute(
-            "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-            (username, generate_password_hash(password), role),
-        )
-        return cur.lastrowid
+        return _insert_user(conn, username, password, role)
 
 
 @functools.cache
