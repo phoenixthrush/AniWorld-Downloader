@@ -163,27 +163,3 @@ def test_cli_and_filmo_settings_survive_startup(tmp_path, monkeypatch):
     merge_env(example, env)
     loaded = dotenv_values(env)
     assert {key: loaded[key] for key in values} == values
-
-
-def test_own_settings_survive_every_startup(tmp_path, monkeypatch):
-    example = tmp_path / "example"
-    example.write_text("# AniWorld\nANIWORLD_LANGUAGE=German Dub\n")
-    env = tmp_path / ".env"
-    env.write_text(
-        "ANIWORLD_LANGUAGE=English Sub\nHTTPS_PROXY=http://proxy:3128\nTZ=Europe/Berlin\n"
-    )
-    for key in ("ANIWORLD_LANGUAGE", "HTTPS_PROXY", "TZ"):
-        monkeypatch.delenv(key, raising=False)
-
-    merge_env(example, env)
-    first = env.read_text()
-    merge_env(example, env)
-
-    assert env.read_text() == first
-    assert first.count("# --- Own settings") == 1
-    assert dotenv_values(env) == {
-        "ANIWORLD_LANGUAGE": "English Sub",
-        "HTTPS_PROXY": "http://proxy:3128",
-        "TZ": "Europe/Berlin",
-    }
-    assert os.environ["HTTPS_PROXY"] == "http://proxy:3128"

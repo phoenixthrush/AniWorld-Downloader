@@ -222,6 +222,8 @@ def init_db():
     if _initialized:
         return
     with session() as conn:
+        # Serialize the column checks and schema changes across app instances.
+        conn.execute("BEGIN IMMEDIATE")
         for statement in _TABLES:
             conn.execute(statement)
         for table, columns in _MIGRATIONS.items():
@@ -232,18 +234,16 @@ def init_db():
         for statement in _INDEXES:
             conn.execute(statement)
         conn.execute("UPDATE download_queue SET position = id WHERE position = 0")
+        _bootstrap_admin(conn)
     _initialized = True
-    _bootstrap_admin()
 
 
-def _bootstrap_admin():
-    """Create the admin account from env vars when the user table is empty."""
-    if has_any_admin():
-        return
+def _bootstrap_admin(conn):
+    """Create the configured admin account when there is no admin."""
     username = os.environ.get("ANIWORLD_WEB_ADMIN_USER", "").strip()
     password = os.environ.get("ANIWORLD_WEB_ADMIN_PASS", "").strip()
-    if username and password:
-        create_user(username, password, role="admin")
+    if username and password and _admin_count(conn) == 0:
+        _insert_user(conn, username, password, role="admin")
         logger.info("Created admin user '%s' from environment", username)
 
 
@@ -255,13 +255,17 @@ def has_any_admin():
         return _admin_count(conn) > 0
 
 
+def _insert_user(conn, username, password, role):
+    cur = conn.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+        (username, generate_password_hash(password), role),
+    )
+    return cur.lastrowid
+
+
 def create_user(username, password, role="user"):
     with session() as conn:
-        cur = conn.execute(
-            "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-            (username, generate_password_hash(password), role),
-        )
-        return cur.lastrowid
+        return _insert_user(conn, username, password, role)
 
 
 @functools.cache
