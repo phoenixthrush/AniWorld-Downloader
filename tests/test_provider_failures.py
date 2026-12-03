@@ -356,6 +356,14 @@ def test_player_failure_stays_bounded_across_episode_actions(
 
     monkeypatch.setattr(common, "get_player_path", lambda: "mpv")
     monkeypatch.setattr(common, "_mpv_args", lambda *args: [])
+    dependency_manager = SimpleNamespace(fetch_binary=Mock(return_value="ffmpeg"))
+    manager_factory = Mock(return_value=dependency_manager)
+    monkeypatch.setattr(common.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(
+        common,
+        "DependencyManager",
+        manager_factory,
+    )
     if failure is PlayerVerificationTimeout:
         with pytest.raises(PlayerVerificationTimeout, match="Player did not open"):
             getattr(common, action)(Episode())
@@ -365,6 +373,10 @@ def test_player_failure_stays_bounded_across_episode_actions(
             getattr(common, action)(Episode())
         assert attempts == ["VOE", "Filemoon"]
     if action == "download":
+        manager_factory.assert_called_once_with()
+        dependency_manager.fetch_binary.assert_called_once_with("ffmpeg")
         assert not partial.exists()
         assert not episode_dir.exists()
         assert tmp_path.is_dir()
+    else:
+        manager_factory.assert_not_called()
