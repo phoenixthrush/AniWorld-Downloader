@@ -1,10 +1,14 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from niquests import Response
 
 from aniworld.config import GLOBAL_SESSION, STO_DOMAINS, STO_IP
+from aniworld.models.common import http as common_http
 from aniworld.models.s_to import episode as sto_episode
 from aniworld.models.s_to import http
 from aniworld.playwright import captcha
@@ -67,7 +71,7 @@ def test_browser_redirect_on_another_site_mirror_uses_episode_page(monkeypatch):
         'data-provider-name="VOE" data-language-label="Englisch"></button>'
     )
 
-    def bridge(url):
+    def bridge(url, **kwargs):
         http._active_idx = 1
         return SimpleNamespace(
             url=f"https://{STO_DOMAINS[1]}/r?t=placeholder",
@@ -109,6 +113,142 @@ def test_provider_links_use_attributes_from_the_same_button(monkeypatch):
     assert (
         episode.provider_link("German Dub", "Doodstream") == f"{base}/r?t=german&view=1"
     )
+
+
+@pytest.mark.parametrize(
+    "host, location",
+    [
+        ("serienstream.to", "https://voe.sx/e/sample"),
+        ("serienstream.to", "https://serienstream.cx/login"),
+        ("serienstream.cx", "https://voe.sx/e/sample"),
+    ],
+    ids=["hoster", "login-redirect", "mirror"],
+)
+def test_saved_serienstream_login_stays_on_the_primary_player_request(
+    monkeypatch, host, location
+):
+    episode_url = f"https://{host}/serie/from/staffel-1/episode-1"
+    redirect_url = f"https://{host}/r?t=placeholder"
+    hoster_url = "https://voe.sx/e/sample"
+    episode = sto_episode.SerienstreamEpisode(
+        episode_url, selected_language="German Dub", selected_provider="VOE"
+    )
+    monkeypatch.setattr(episode, "provider_link", lambda *args: redirect_url)
+    monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "wrong-site-token")
+    monkeypatch.setenv("ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN", "series-token%3D")
+
+    redirect = Response()
+    redirect.url = redirect_url
+    redirect.status_code = 302
+    redirect.headers["Location"] = location
+    account_session = Mock()
+    account_session.get.return_value = redirect
+    new_session = Mock(return_value=nullcontext(account_session))
+    monkeypatch.setattr(common_http, "new_http_session", new_session)
+    hoster = Response()
+    hoster.url = hoster_url
+    hoster.status_code = 200
+    public_get = Mock(return_value=hoster)
+    monkeypatch.setattr(GLOBAL_SESSION, "get", public_get)
+    guest_get = Mock(return_value=hoster)
+    monkeypatch.setattr(sto_episode, "sto_get", guest_get)
+
+    if host == "serienstream.cx":
+        assert episode.provider_url == hoster_url
+        guest_get.assert_called_once_with(redirect_url, preferred_host=host)
+        new_session.assert_not_called()
+        public_get.assert_not_called()
+        return
+
+    if location == hoster_url:
+        assert episode.provider_url == hoster_url
+        public_get.assert_called_once_with(hoster_url, timeout=10)
+    else:
+        with pytest.raises(
+            common_http.CaptchaRequired,
+            match="update ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN",
+        ):
+            _ = episode.provider_url
+        public_get.assert_not_called()
+    guest_get.assert_not_called()
+    account_session.get.assert_called_once_with(
+        redirect_url,
+        headers={"Cookie": "remember_token=series-token%3D"},
+        timeout=15,
+        allow_redirects=False,
+    )
+
+
+def test_saved_serienstream_login_tries_primary_even_after_mirror_fallback(monkeypatch):
+    primary = f"https://{STO_DOMAINS[0]}"
+    episode_url = f"{primary}/serie/from/staffel-1/episode-1"
+    player_url = f"{primary}/r?t=primary"
+    embed_url = "https://voe.sx/e/sample"
+    html = (
+        '<button data-play-url="/r?t=primary" '
+        'data-provider-name="VOE" data-language-label="Deutsch"></button>'
+    )
+    http._active_idx = 1
+    guest = FakeSession([(html, 200)])
+    monkeypatch.setattr(http, "_session", lambda: guest)
+    monkeypatch.setenv("ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN", "test-token")
+    redirect = Response()
+    redirect.url, redirect.status_code = player_url, 302
+    redirect.headers["Location"] = embed_url
+    signed_in = Mock()
+    signed_in.get.return_value = redirect
+    monkeypatch.setattr(
+        common_http, "new_http_session", lambda _: nullcontext(signed_in)
+    )
+    embed = Response()
+    embed.url, embed.status_code = embed_url, 200
+    monkeypatch.setattr(GLOBAL_SESSION, "get", Mock(return_value=embed))
+
+    episode = sto_episode.SerienstreamEpisode(
+        episode_url, selected_language="German Dub", selected_provider="VOE"
+    )
+    assert episode.provider_url == embed_url
+    assert [url for url, _ in guest.calls] == [episode_url]
+    signed_in.get.assert_called_once_with(
+        player_url,
+        headers={"Cookie": "remember_token=test-token"},
+        timeout=15,
+        allow_redirects=False,
+    )
+
+
+def test_serienstream_uses_the_mirror_that_issued_the_player_link(monkeypatch):
+    primary = f"https://{STO_DOMAINS[0]}"
+    mirror = f"https://{STO_DOMAINS[1]}"
+    episode_path = "/serie/from/staffel-1/episode-1"
+    embed_url = "https://voe.sx/e/sample"
+    html = (
+        '<button data-play-url="/r?t=mirror" '
+        'data-provider-name="VOE" data-language-label="Deutsch"></button>'
+    )
+    guest = FakeSession([(None, 503), (None, 503), (html, 200)])
+    monkeypatch.setattr(http, "_session", lambda: guest)
+    monkeypatch.setenv("ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN", "test-token")
+    new_session = Mock()
+    monkeypatch.setattr(common_http, "new_http_session", new_session)
+    episode = sto_episode.SerienstreamEpisode(
+        primary + episode_path, selected_language="German Dub", selected_provider="VOE"
+    )
+    assert episode._html == html
+    http._active_idx = 0
+    embed = Response()
+    embed.url, embed.status_code = embed_url, 200
+    fetch_embed = Mock(return_value=embed)
+    monkeypatch.setattr(http, "_session", lambda: SimpleNamespace(get=fetch_embed))
+
+    assert [url for url, _ in guest.calls] == [
+        primary + episode_path,
+        primary + episode_path,
+        mirror + episode_path,
+    ]
+    assert episode.provider_url == embed_url
+    assert fetch_embed.call_args.args == (f"{mirror}/r?t=mirror",)
+    new_session.assert_not_called()
 
 
 def test_invalid_body_rebuilds_the_calling_threads_session(monkeypatch):

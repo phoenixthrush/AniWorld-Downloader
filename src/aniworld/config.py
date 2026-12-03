@@ -149,6 +149,19 @@ def _get_random_user_agent() -> str:
 
 DEFAULT_USER_AGENT = _get_random_user_agent()
 
+
+def new_http_session(headers):
+    """Create an independent HTTP session with the app's network settings."""
+    session = Session(
+        resolver=["doh+cloudflare://"],
+        disable_http3=True,
+        multiplexed=False,
+        headers=headers,
+    )
+    session.verify = CA_CERT_BUNDLE
+    return session
+
+
 # TODO:
 # This is so fucking annoying because using GLOBAL_SESSION anywhere in the
 # codebase ends up importing basically every module, so even a simple fetch
@@ -157,11 +170,8 @@ DEFAULT_USER_AGENT = _get_random_user_agent()
 # I already made a lazy-loading wrapper that defers all the __init__.py imports
 # in another branch, but for now I just have to sit through the import time
 # every run, even though the actual fetch only takes about a second
-GLOBAL_SESSION = Session(
-    resolver=["doh+cloudflare://"],
-    disable_http3=True,
-    multiplexed=False,
-    headers={
+GLOBAL_SESSION = new_http_session(
+    {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Sec-Fetch-Site": "none",
         "Sec-Fetch-Dest": "document",
@@ -173,7 +183,6 @@ GLOBAL_SESSION = Session(
         "Priority": "u=0, i",
     },
 )
-GLOBAL_SESSION.verify = CA_CERT_BUNDLE
 
 logger.debug("Config initialized successfully")
 logger.debug(

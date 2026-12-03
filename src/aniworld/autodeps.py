@@ -716,8 +716,8 @@ def ensure_ublock_lite() -> str | None:
     return None
 
 
-def launch_ublock_context(chromium, extension, **options):
-    """Return a temporary-profile context and its closer, or None on launch failure."""
+def launch_ublock_context(chromium, extension, *, profile=None, **options):
+    """Return a context with uBlock and its closer, or None on launch failure."""
     from patchright.sync_api import Error
 
     options.setdefault("timeout", 30_000)
@@ -726,15 +726,16 @@ def launch_ublock_context(chromium, extension, **options):
         f"--disable-extensions-except={extension}",
         f"--load-extension={extension}",
     ]
-    user_data_dir = None
+    temp_profile = None
     try:
-        user_data_dir = tempfile.mkdtemp(prefix="aniworld-chromium-")
+        if profile is None:
+            temp_profile = tempfile.mkdtemp(prefix="aniworld-chromium-")
         context = chromium.launch_persistent_context(
-            user_data_dir, args=args, **options
+            profile if profile is not None else temp_profile, args=args, **options
         )
     except Exception as exc:
-        if user_data_dir is not None:
-            shutil.rmtree(user_data_dir, ignore_errors=True)
+        if temp_profile is not None:
+            shutil.rmtree(temp_profile, ignore_errors=True)
         if not isinstance(exc, (Error, OSError)):
             raise
         get_logger(__name__).warning(
@@ -746,7 +747,8 @@ def launch_ublock_context(chromium, extension, **options):
         try:
             context.close()
         finally:
-            shutil.rmtree(user_data_dir, ignore_errors=True)
+            if temp_profile is not None:
+                shutil.rmtree(temp_profile, ignore_errors=True)
 
     return context, close
 

@@ -16,6 +16,20 @@ def test_settings_are_readable(client):
     assert "available_providers" in body
 
 
+@pytest.mark.parametrize(
+    "setting",
+    ["ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN"],
+)
+def test_account_cookie_is_private_to_the_server(client, monkeypatch, setting):
+    monkeypatch.setenv(setting, "private-test-value")
+    for path in ("/api/settings", "/api/settings/env"):
+        response = client.get(path)
+        assert response.status_code == 200
+        text = response.get_data(as_text=True)
+        assert setting not in text
+        assert "private-test-value" not in text
+
+
 def test_a_setting_can_be_changed(client):
     assert client.put("/api/settings", json={"ui_language": "de"}).status_code == 200
     assert settings_store.ui_language() == "de"

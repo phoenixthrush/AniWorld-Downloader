@@ -65,6 +65,8 @@ The Web UI also supports local accounts, optional OIDC SSO, custom CSS, and back
 
 For CAPTCHA browser visibility, manual solving, timeouts, and debug logs, see [CAPTCHA configuration](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration#captcha-solving).
 
+Reuse your AniWorld or SerienStream login with `ANIWORLD_ANIWORLD_REMEMBER_TOKEN` or `ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN`, or sign in through the local CLI's browser. See the [account session guide](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration#aniworld-and-serienstream-account-sessions).
+
 ## Supported Sites
 
 AniWorld and SerienStream are the main focus of the project.

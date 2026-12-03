@@ -26,7 +26,13 @@ from ..common.common import (
     watch as episode_watch,
 )
 from ..common.extraction import player_buttons, resolve_stream_url
-from ..common.http import CaptchaRequired, get_html
+from ..common.http import (
+    CaptchaRequired,
+    PlayerLinkGone,
+    get_html,
+    get_saved_login_player,
+    raise_for_gone_player_link,
+)
 from ..common.naming import existing_numbered_episode_path
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
@@ -164,13 +170,34 @@ class AniworldEpisode:
             self.__redirect_url = link
         return self.__redirect_url
 
+    def _fetch_player_redirect(self):
+        redirect_url = self.redirect_url
+        response = get_saved_login_player(
+            redirect_url,
+            host="aniworld.to",
+            site_hosts=("aniworld.to",),
+        )
+        if response is not None:
+            return response
+        response = GLOBAL_SESSION.get(redirect_url, timeout=15)
+        if urlparse(redirect_url).hostname in {
+            "aniworld.to",
+            "www.aniworld.to",
+        }:
+            raise_for_gone_player_link(response, redirect_url)
+        response.raise_for_status()
+        return response
+
     @property
     def provider_url(self):
         if self.__provider_url is None:
             from ...playwright.captcha import is_player_bridge, wait_for_player
 
-            response = GLOBAL_SESSION.get(self.redirect_url, timeout=15)
-            response.raise_for_status()
+            try:
+                response = self._fetch_player_redirect()
+            except PlayerLinkGone:
+                self.__html = self.__provider_data = self.__redirect_url = None
+                response = self._fetch_player_redirect()
             url = str(response.url or "").strip()
             if urlparse(url).hostname in {
                 "aniworld.to",

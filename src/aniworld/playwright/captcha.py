@@ -303,8 +303,8 @@ class _BrowserHandle:
         self.close = close
 
 
-def _launch_browser_context(runtime, offscreen=False):
-    """Use a fresh headed Chromium context with the browser's native viewport."""
+def _launch_browser_context(runtime, offscreen=False, *, profile=None):
+    """Use headed Chromium with its native viewport and an optional private profile."""
     from ..autodeps import (
         ensure_chromium_system_dependencies,
         ensure_ublock_lite,
@@ -315,7 +315,7 @@ def _launch_browser_context(runtime, offscreen=False):
     if not Path(executable).is_file():
         raise RuntimeError(
             "Patchright's Chromium browser is missing. "
-            "Run 'python -m patchright install chromium', then try again."
+            "Run 'python -m patchright install chromium --no-shell', then try again."
         )
     ensure_chromium_system_dependencies(executable)
     visible = os.getenv("ANIWORLD_CAPTCHA_VISIBLE", "auto").strip().lower()
@@ -324,17 +324,25 @@ def _launch_browser_context(runtime, offscreen=False):
     args = ["--disable-dev-shm-usage"]
     if offscreen:
         args.append("--window-position=-32000,-32000")
+    if profile is not None:
+        profile.mkdir(mode=0o700, parents=True, exist_ok=True)
     extension = ensure_ublock_lite()
     if extension:
         ublock = launch_ublock_context(
             runtime.chromium,
             extension,
+            profile=profile,
             headless=False,
             args=args,
             no_viewport=True,
         )
         if ublock is not None:
             return _BrowserHandle(*ublock)
+    if profile is not None:
+        context = runtime.chromium.launch_persistent_context(
+            profile, headless=False, args=args, no_viewport=True, timeout=30_000
+        )
+        return _BrowserHandle(context, context.close)
     browser = runtime.chromium.launch(headless=False, args=args)
     try:
         context = browser.new_context(no_viewport=True)
@@ -382,7 +390,7 @@ def _attach_debug_listeners(page):
 
 
 @contextmanager
-def _browser(url, offscreen=True):
+def _browser(url, offscreen=True, *, profile=None):
     from patchright.sync_api import sync_playwright
 
     from ..autodeps import _ensure_xvfb, ensure_patchright_chromium
@@ -390,12 +398,14 @@ def _browser(url, offscreen=True):
     ensure_patchright_chromium()
     _ensure_xvfb()
     with sync_playwright() as runtime:
-        handle = _launch_browser_context(runtime, offscreen=offscreen)
+        handle = _launch_browser_context(runtime, offscreen=offscreen, profile=profile)
         try:
-            _inject_session_cookies(handle.context, url)
+            if profile is None:
+                _inject_session_cookies(handle.context, url)
             page = handle.context.new_page()
             _attach_debug_listeners(page)
-            _sync_session_user_agent(page)
+            if profile is None:
+                _sync_session_user_agent(page)
             yield handle.context, page
         finally:
             handle.close()
@@ -586,7 +596,9 @@ def _click_submit_button(page):
     return False
 
 
-def _solve(url, prepare=None, timeout=300, optional_widgets=(), html=False):
+def _solve(
+    url, prepare=None, timeout=300, optional_widgets=(), html=False, *, timeout_hint=""
+):
     timeout = _captcha_timeout(timeout)
     with (
         _solving(url) as session,
@@ -673,7 +685,9 @@ def _solve(url, prepare=None, timeout=300, optional_widgets=(), html=False):
             except Error as exc:
                 logger.debug("CAPTCHA document changed during interaction: %s", exc)
             page.wait_for_timeout(500)
-        logger.warning("CAPTCHA timed out after %ss: %s", timeout, url)
+        logger.warning(
+            "CAPTCHA timed out after %ss for %s.%s", timeout, url, timeout_hint
+        )
         return None
 
 
@@ -706,49 +720,197 @@ def _player_selection(page):
                 'button[data-play-url][data-provider-name][data-language-id]'
             )]
                 .find(option => new URL(option.dataset.playUrl, document.baseURI).href === player.src);
-            return button ? [button.dataset.providerName.toLowerCase(), button.dataset.languageId] : null;
+            return button ? [button.dataset.providerName.toLowerCase(), button.dataset.languageId, player.src] : null;
         }"""
     )
     return tuple(selection) if selection else None
 
 
+def _track_player_navigation(page, source):
+    """Keep the initiating player link attached to each committed frame URL."""
+    parsed_source = urlparse(source)
+    host = (parsed_source.hostname or "").removeprefix("www.")
+    request_links = {}
+    pending = {}
+    committed = {}
+
+    def request_started(request):
+        if not request.is_navigation_request():
+            return
+        try:
+            frame = request.frame
+        except Error:
+            return
+        if frame.parent_frame != page.main_frame:
+            return
+        previous = request.redirected_from
+        target = urlparse(request.url)
+        if previous is not None:
+            link = request_links.pop(previous, None)
+        elif (
+            request.method == "GET"
+            and target.scheme == parsed_source.scheme
+            and (target.hostname or "").removeprefix("www.") == host
+            and target.path == "/r"
+            and target.query
+        ):
+            link = request.url
+        else:
+            # A committed bridge page can submit its form or open the hoster.
+            link = committed.get(frame)
+        request_links[request] = link
+        pending[frame, request.url] = link
+
+    def frame_navigated(frame):
+        committed[frame] = pending.pop((frame, frame.url), None)
+
+    page.on("request", request_started)
+    page.on("framenavigated", frame_navigated)
+    return committed
+
+
+def _player_login_hint(url):
+    from ..config import is_sto_host
+    from ..models.common.http import PLAYER_ACCOUNT_SETTINGS
+
+    host = "serienstream.to" if is_sto_host(url) else urlparse(url).hostname
+    host = (host or "").removeprefix("www.")
+    setting = PLAYER_ACCOUNT_SETTINGS.get(host)
+    if not setting or os.getenv(setting, "").strip():
+        return ""
+    return (
+        f" To use your account on {host}, set {setting} to your "
+        "remember_token cookie value in .env."
+    )
+
+
+def _player_login_destination(url, host):
+    current = urlparse(url)
+    return (
+        current.scheme == "https"
+        and (current.hostname or "").removeprefix("www.") == host
+        and current.path.rstrip("/") != "/login"
+    )
+
+
+def _player_remember_token(context, host):
+    return next(
+        (
+            cookie["value"]
+            for cookie in context.cookies(f"https://{host}/r")
+            if cookie["name"] == "remember_token"
+            and cookie["domain"].lstrip(".") == host
+            and cookie["value"]
+        ),
+        None,
+    )
+
+
+def _wait_for_player_login(context, page, host):
+    previous_token = _player_remember_token(context, host)
+    response = page.goto(
+        f"https://{host}/login", wait_until="domcontentloaded", timeout=30000
+    )
+    # Both sites redirect users with a valid saved session away from /login.
+    if (
+        response is not None
+        and response.ok
+        and response.request.redirected_from is not None
+        and _player_login_destination(response.url, host)
+        and _player_remember_token(context, host)
+    ):
+        return True
+
+    deadline = time.monotonic() + _captcha_timeout(120)
+    while time.monotonic() < deadline:
+        if _player_login_destination(page.url, host):
+            token = _player_remember_token(context, host)
+            if token and token != previous_token:
+                return True
+        page.wait_for_timeout(500)
+    return False
+
+
+def _player_timeout(url, message):
+    from ..models.common.http import PlayerVerificationTimeout
+
+    message += _player_login_hint(url)
+    logger.warning("%s", message)
+    return PlayerVerificationTimeout(message)
+
+
 def wait_for_player(url, provider, language, language_id):
     """Wait for the requested host and track to open in the site's player."""
+    from ..config import ANIWORLD_CONFIG_DIR
     from ..models.common.common import DownloadCancelled, _force_cancel_requested
+    from ..models.common.http import PLAYER_ACCOUNT_SETTINGS
 
+    profile = None
+    source = urlparse(url)
+    host = (source.hostname or "").removeprefix("www.")
+    if (
+        os.getenv("ANIWORLD_BROWSER_SESSION", "0").strip() == "1"
+        and source.scheme == "https"
+        and host in PLAYER_ACCOUNT_SETTINGS
+        and getattr(_local, "queue_id", None) is None
+    ):
+        profile = ANIWORLD_CONFIG_DIR / f"{host.split('.', 1)[0]}-browser-profile"
+        logger.info("Sign in to %s in the browser if needed", host)
     logger.info(
         "Choose %s (%s) and complete verification in the browser", provider, language
     )
     with (
         _solving(url) as session,
-        _browser(url, offscreen=session is not None) as (context, page),
+        _browser(url, offscreen=session is not None, profile=profile) as (
+            context,
+            page,
+        ),
     ):
+        if profile is not None and not _wait_for_player_login(context, page, host):
+            raise _player_timeout(url, f"Browser sign-in timed out for {host}.")
+        player_links = _track_player_navigation(page, url)
         page.goto(url, wait_until="domcontentloaded", timeout=30000)
         deadline = time.monotonic() + _captcha_timeout(120)
         expected = (provider.lower(), language_id)
-        selected = previous_url = stale_url = None
+        selected = None
         while time.monotonic() < deadline:
             if session and _force_cancel_requested():
                 raise DownloadCancelled("Download cancelled")
             if session:
                 session.update(page)
+            result = None
             try:
                 choice = _player_selection(page)
+                if choice:
+                    selected = choice
+                if selected and selected[:2] == expected:
+                    element = page.query_selector("#player-iframe")
+                    if element is not None:
+                        try:
+                            frame = element.content_frame()
+                            if (
+                                frame is not None
+                                and player_links.get(frame) == selected[2]
+                                and _is_provider_url(frame.url, url)
+                            ):
+                                result = frame.url
+                        finally:
+                            element.dispose()
             except Error:
                 # The document can change while the player is opening.
-                choice = None
-            if choice and choice != selected:
-                selected = choice
-                stale_url = previous_url
-            result = _provider_result(context, url, False, ())
-            if selected == expected and result and result != stale_url:
-                _export_session_cookies(context)
+                pass
+            if result:
+                if profile is None:
+                    _export_session_cookies(context)
                 if session:
                     session.result_url = result
                 return result
-            previous_url = result
             page.wait_for_timeout(500)
-    raise TimeoutError(f"Player verification did not finish for {url}")
+    raise _player_timeout(
+        url,
+        f"Player verification timed out for {url}. "
+        "Retry and complete verification in the browser.",
+    )
 
 
 def solve_sto_modal(episode_url, provider_name, language_label, redirect_url=None):
@@ -780,7 +942,11 @@ def solve_sto_modal(episode_url, provider_name, language_label, redirect_url=Non
 
     # S.to accepts Weiter without a solved Turnstile; ALTCHA still has to pass.
     return _solve(
-        episode_url, prepare=prepare, timeout=90, optional_widgets=("turnstile",)
+        episode_url,
+        prepare=prepare,
+        timeout=90,
+        optional_widgets=("turnstile",),
+        timeout_hint=_player_login_hint(episode_url),
     )
 
 

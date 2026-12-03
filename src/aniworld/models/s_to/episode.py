@@ -2,10 +2,13 @@ import os
 import re
 from enum import Enum
 from html import unescape
+from urllib.parse import urlsplit
 
 from ...config import (
     NAMING_TEMPLATE,
     SERIENSTREAM_EPISODE_PATTERN,
+    STO_ALL_HOSTS,
+    STO_DOMAINS,
     build_provider_attempt_order,
     is_sto_host,
     logger,
@@ -21,6 +24,11 @@ from ..common.common import (
     watch as episode_watch,
 )
 from ..common.extraction import player_buttons, resolve_stream_url
+from ..common.http import (
+    PLAYER_ACCOUNT_SETTINGS,
+    PlayerLinkGone,
+    get_saved_login_player,
+)
 from ..common.naming import existing_numbered_episode_path
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
@@ -162,6 +170,7 @@ class SerienstreamEpisode:
         self.__is_downloaded = None
 
         self.__html = None
+        self.__html_host = None
 
     # -----------------------------
     # STATIC METHODS
@@ -292,6 +301,18 @@ class SerienstreamEpisode:
             self.__redirect_url = link
         return self.__redirect_url
 
+    def _fetch_player_redirect(self):
+        redirect_url = self.redirect_url
+        response = get_saved_login_player(
+            redirect_url,
+            host="serienstream.to",
+            site_hosts=STO_ALL_HOSTS,
+            hoster_timeout=10,
+        )
+        if response is None:
+            return sto_get(redirect_url, preferred_host=urlsplit(redirect_url).hostname)
+        return response
+
     @property
     def provider_url(self):
         if self.__provider_url is None:
@@ -304,7 +325,11 @@ class SerienstreamEpisode:
             )
 
             # Try plain HTTP first — works when no modal is shown
-            resp = sto_get(self.redirect_url)
+            try:
+                resp = self._fetch_player_redirect()
+            except PlayerLinkGone:
+                self.__html = self.__provider_data = self.__redirect_url = None
+                resp = self._fetch_player_redirect()
             url = str(resp.url or "")
             if is_sto_host(url) and is_player_bridge(resp.text):
                 audio, _ = self._normalize_language(self.selected_language)
@@ -394,8 +419,16 @@ class SerienstreamEpisode:
             if not self.url:
                 raise ValueError("Episode URL is missing for HTML fetch.")
             logger.debug(f"fetching ({self.url})...")
-            resp = sto_get(self.url)
-            self.__html = response_text(resp, self.url)
+            setting = PLAYER_ACCOUNT_SETTINGS["serienstream.to"]
+            preferred_host = (
+                "serienstream.to" if os.getenv(setting, "").strip() else None
+            )
+            resp = sto_get(self.url, preferred_host=preferred_host)
+            html = response_text(resp, self.url)
+            final_url = str(getattr(resp, "url", "") or "")
+            host = (urlsplit(final_url).hostname or "").removeprefix("www.")
+            self.__html_host = host if host in STO_DOMAINS else sto_host()
+            self.__html = html
         return self.__html
 
     # -----------------------------
@@ -448,13 +481,15 @@ class SerienstreamEpisode:
 
         audio_by_label = {"Deutsch": Audio.GERMAN, "Englisch": Audio.ENGLISH}
         provider_data = {}
-        for button in player_buttons(self._html):
+        buttons = player_buttons(self._html)
+        host = self.__html_host or sto_host()
+        for button in buttons:
             audio = audio_by_label.get(button.get("data-language-label"))
             if audio is None:
                 continue
             path = button["data-play-url"]
             providers = provider_data.setdefault((audio, Subtitles.NONE), {})
-            providers[button["data-provider-name"]] = f"https://{sto_host()}{path}"
+            providers[button["data-provider-name"]] = f"https://{host}{path}"
 
         return provider_data
 

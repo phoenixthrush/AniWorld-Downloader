@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock
 
 import pytest
+from patchright.sync_api import Error
 
 from aniworld import autodeps
 from aniworld.arguments import parse_args
@@ -86,11 +87,44 @@ def test_captcha_browser_loads_ublock_in_temp_profile(tmp_path, monkeypatch):
     assert not Path(user_data_dir).exists()
 
 
+@pytest.mark.parametrize("extension", ["disabled", "enabled", "failed"])
+def test_captcha_browser_keeps_private_profile(tmp_path, monkeypatch, extension):
+    executable = tmp_path / "chromium"
+    executable.touch()
+    runtime = Mock()
+    runtime.chromium.executable_path = str(executable)
+    if extension != "disabled":
+        monkeypatch.setattr(autodeps, "ensure_ublock_lite", lambda: "/path/to/ublock")
+    if extension == "failed":
+        runtime.chromium.launch_persistent_context.side_effect = [
+            Error("extension launch failed"),
+            Mock(),
+        ]
+    profile = tmp_path / "aniworld-browser-profile"
+
+    handle = captcha._launch_browser_context(runtime, profile=profile)
+    profile_marker = profile / "local-settings"
+    profile_marker.write_text("persistent state")
+    handle.close()
+
+    runtime.chromium.launch.assert_not_called()
+    calls = runtime.chromium.launch_persistent_context.call_args_list
+    assert len(calls) == (2 if extension == "failed" else 1)
+    assert all(call.args == (profile,) for call in calls)
+    assert any(
+        arg.startswith("--load-extension=") for arg in calls[0].kwargs["args"]
+    ) == (extension != "disabled")
+    if extension == "failed":
+        assert not any(
+            arg.startswith("--load-extension=") for arg in calls[1].kwargs["args"]
+        )
+    assert profile_marker.read_text() == "persistent state"
+    handle.context.close.assert_called_once()
+
+
 def test_captcha_browser_retries_without_ublock_if_extension_launch_fails(
     tmp_path, monkeypatch
 ):
-    from patchright.sync_api import Error
-
     executable = tmp_path / "chromium"
     executable.touch()
     runtime = Mock()

@@ -6,10 +6,14 @@ check that raises a readable error instead of silently parsing a challenge
 page.
 """
 
+import os
+import re
+from urllib.parse import urljoin, urlsplit
+
 try:
-    from ...config import GLOBAL_SESSION
+    from ...config import GLOBAL_SESSION, new_http_session
 except ImportError:
-    from aniworld.config import GLOBAL_SESSION
+    from aniworld.config import GLOBAL_SESSION, new_http_session
 
 _CAPTCHA_HINTS = (
     "cf-challenge",
@@ -19,10 +23,72 @@ _CAPTCHA_HINTS = (
     "verification required",
     "attention required",
 )
+PLAYER_ACCOUNT_SETTINGS = {
+    "aniworld.to": "ANIWORLD_ANIWORLD_REMEMBER_TOKEN",
+    "serienstream.to": "ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN",
+}
 
 
 class CaptchaRequired(RuntimeError):
     """Raised when a page looks like a Cloudflare / captcha challenge."""
+
+
+class PlayerLinkGone(RuntimeError):
+    """The site's own player endpoint returned HTTP 410."""
+
+
+class PlayerVerificationTimeout(TimeoutError):
+    """The user did not complete verification within the manual wait."""
+
+
+def raise_for_gone_player_link(response, requested_url):
+    """Distinguish a gone first-party player link from a hoster's HTTP error."""
+    if getattr(response, "status_code", None) != 410:
+        return
+    requested = urlsplit(requested_url)
+    final = urlsplit(response.url or requested_url)
+    if requested.path == final.path == "/r" and requested.hostname == final.hostname:
+        raise PlayerLinkGone("The site's player link is no longer available (HTTP 410)")
+
+
+def get_saved_login_player(redirect_url, *, host, site_hosts, hoster_timeout=15):
+    """Fetch the player using a cookie scoped to the first-party HTTPS request."""
+    setting = PLAYER_ACCOUNT_SETTINGS[host]
+    token = os.getenv(setting, "").strip()
+    if not token:
+        return None
+    parsed = urlsplit(redirect_url)
+    if (parsed.scheme, parsed.netloc, parsed.path) != ("https", host, "/r"):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9._~+/%=\-]+", token):
+        raise ValueError(f"{setting} must contain only the cookie value")
+
+    # Keep account state out of the shared session and out of redirects.
+    with new_http_session(GLOBAL_SESSION.headers) as session:
+        response = session.get(
+            redirect_url,
+            headers={"Cookie": f"remember_token={token}"},
+            timeout=15,
+            allow_redirects=False,
+        )
+    raise_for_gone_player_link(response, redirect_url)
+    response.raise_for_status()
+    location = response.headers.get("Location") if response.is_redirect else None
+    if location:
+        hoster_url = urljoin(redirect_url, location)
+        target = urlsplit(hoster_url)
+        if (
+            target.scheme in {"http", "https"}
+            and target.hostname
+            and target.hostname.removeprefix("www.") not in site_hosts
+        ):
+            response = GLOBAL_SESSION.get(hoster_url, timeout=hoster_timeout)
+            response.raise_for_status()
+            return response
+    raise CaptchaRequired(
+        f"{host} did not return a hoster for the saved login. "
+        f"Sign in again and update {setting}."
+    )
 
 
 def get_session():

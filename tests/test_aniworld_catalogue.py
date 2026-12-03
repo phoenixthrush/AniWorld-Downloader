@@ -1,12 +1,16 @@
 """Compatibility checks for the current AniWorld catalogue and episode markup."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from niquests import Response
 
 from aniworld import search
 from aniworld.config import GLOBAL_SESSION
 from aniworld.models import AniworldEpisode, AniworldSeason, AniworldSeries
+from aniworld.models.common import http
 from aniworld.models.common.http import CaptchaRequired
 from aniworld.playwright import captcha
 from aniworld.providers import normalize_url
@@ -157,6 +161,104 @@ def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
     assert episode.provider_url == embed
     assert episode.provider_url == embed
     assert calls == [(episode_url, "VOE", "German Dub", "1")]
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["https://voe.sx/e/sample", "/login", None],
+    ids=["hoster", "login-redirect", "verification-page"],
+)
+def test_saved_aniworld_login_stays_on_the_player_request(monkeypatch, location):
+    episode_url = f"{SERIES}/staffel-1/episode-1"
+    redirect_url = "https://aniworld.to/r?t=placeholder"
+    hoster_url = "https://voe.sx/e/sample"
+    episode = AniworldEpisode(
+        episode_url, selected_language="German Dub", selected_provider="VOE"
+    )
+    guest_get = Mock(
+        side_effect=[
+            _response(
+                '<button data-play-url="/r?t=placeholder"'
+                ' data-provider-name="VOE" data-language-id="1"></button>',
+                episode_url,
+            ),
+            _response("", hoster_url),
+        ]
+    )
+    monkeypatch.setattr(GLOBAL_SESSION, "get", guest_get)
+    monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "test-token%3D")
+    response = Response()
+    response.url = redirect_url
+    response.status_code = 302 if location else 200
+    if location:
+        response.headers["Location"] = location
+    account_session = Mock()
+    account_session.get.return_value = response
+    monkeypatch.setattr(
+        http,
+        "new_http_session",
+        lambda headers: nullcontext(account_session),
+    )
+    browser = Mock()
+    monkeypatch.setattr(captcha, "wait_for_player", browser)
+
+    if location == hoster_url:
+        assert episode.provider_url == hoster_url
+        guest_get.assert_called_with(hoster_url, timeout=15)
+        assert guest_get.call_count == 2
+    else:
+        with pytest.raises(
+            CaptchaRequired, match="update ANIWORLD_ANIWORLD_REMEMBER_TOKEN"
+        ):
+            _ = episode.provider_url
+        assert guest_get.call_count == 1
+    assert guest_get.call_args_list[0].args == (episode_url,)
+    assert "Cookie" not in guest_get.call_args_list[0].kwargs["headers"]
+    account_session.get.assert_called_once_with(
+        redirect_url,
+        headers={"Cookie": "remember_token=test-token%3D"},
+        timeout=15,
+        allow_redirects=False,
+    )
+    browser.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://aniworld.to/r?t=placeholder",
+        "https://aniworld.to/login",
+        "https://aniworld.to@voe.sx/r?t=placeholder",
+        "https://aniworld.to.example/r?t=placeholder",
+        "https://aniworld.to:8443/r?t=placeholder",
+    ],
+)
+def test_saved_aniworld_login_only_accepts_its_https_player_endpoint(monkeypatch, url):
+    monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "test-token")
+    new_session = Mock()
+    monkeypatch.setattr(http, "new_http_session", new_session)
+    assert (
+        http.get_saved_login_player(
+            url, host="aniworld.to", site_hosts=("aniworld.to",)
+        )
+        is None
+    )
+    new_session.assert_not_called()
+
+
+def test_saved_aniworld_login_rejects_a_cookie_header_as_the_value(monkeypatch):
+    monkeypatch.setenv(
+        "ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "remember_token=one; other=two"
+    )
+    new_session = Mock()
+    monkeypatch.setattr(http, "new_http_session", new_session)
+    with pytest.raises(ValueError, match="must contain only the cookie value"):
+        http.get_saved_login_player(
+            "https://aniworld.to/r?t=placeholder",
+            host="aniworld.to",
+            site_hosts=("aniworld.to",),
+        )
+    new_session.assert_not_called()
 
 
 def test_current_catalogue_cards_keep_legacy_links(monkeypatch):

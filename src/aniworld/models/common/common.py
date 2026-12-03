@@ -16,6 +16,7 @@ import ffmpeg
 import niquests
 
 from ...autodeps import DependencyManager
+from .http import PlayerLinkGone, PlayerVerificationTimeout
 from .numbering import EPISODE_URL_PREFIX
 
 try:
@@ -471,6 +472,8 @@ def _resolve_stream_url_with_fallback(self, action_name):
             _set_selected_provider(self, provider_name)
             _reset_provider_resolution_cache(self)
             return self.stream_url, provider_name
+        except PlayerVerificationTimeout:
+            raise
         except Exception as exc:
             provider_errors[provider_name] = exc
             logger.warning(
@@ -1566,14 +1569,8 @@ def download(self):
 
                 return
 
-            except KeyboardInterrupt:
-                _cleanup_episode_download(self)
-                _remove_episode_dirs(self)
-                raise
-
-            except DownloadCancelled:
-                # The user stopped this, so clean up and get out instead of
-                # logging a failure and trying the next provider.
+            except (KeyboardInterrupt, DownloadCancelled, PlayerVerificationTimeout):
+                # Clean up without opening another browser or trying another provider.
                 _cleanup_episode_download(self)
                 _remove_episode_dirs(self)
                 raise
@@ -1590,7 +1587,7 @@ def download(self):
                     f"Download attempt {attempt}/{provider_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
-                if attempt < provider_retries:
+                if attempt < provider_retries and not isinstance(e, PlayerLinkGone):
                     logger.debug(f"Retrying download with provider {provider_name}...")
                     continue
 
@@ -1602,6 +1599,7 @@ def download(self):
                         f"Falling back from provider {provider_name} to "
                         f"{next_provider} for {getattr(self, 'url', 'episode')}"
                     )
+                break
 
     _remove_episode_dirs(self)
     if provider_errors:
@@ -1671,13 +1669,15 @@ def watch(self):
                 if process.returncode != 0:
                     raise RuntimeError(f"player exited with code {process.returncode}")
                 return
+            except PlayerVerificationTimeout:
+                raise
             except Exception as e:
                 provider_errors[provider_name] = e
                 logger.warning(
                     f"Watch attempt {attempt}/{max_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
-                if attempt < max_retries:
+                if attempt < max_retries and not isinstance(e, PlayerLinkGone):
                     logger.debug(f"Retrying watch with provider {provider_name}...")
                     continue
 
@@ -1689,6 +1689,7 @@ def watch(self):
                         f"Falling back from provider {provider_name} to "
                         f"{next_provider} for {getattr(self, 'url', 'episode')}"
                     )
+                break
 
     if provider_errors:
         raise RuntimeError(

@@ -1,13 +1,22 @@
 """Regressions for provider failures and preview URL construction."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, call
+from urllib.parse import urljoin
 
 import pytest
+from niquests import Response
 
 from aniworld.autodeps import ChromiumDependencyError
+from aniworld.config import GLOBAL_SESSION, STO_DOMAINS
 from aniworld.extractors.provider import voe
+from aniworld.models import AniworldEpisode, SerienstreamEpisode
+from aniworld.models.common import common
+from aniworld.models.common import http as common_http
+from aniworld.models.common.http import PlayerLinkGone, PlayerVerificationTimeout
 from aniworld.models.s_to import episode as sto
+from aniworld.models.s_to import http as sto_http
 from aniworld.playwright import captcha
 
 
@@ -155,7 +164,9 @@ def test_failed_modal_does_not_cache_serienstream_url(monkeypatch):
     redirect = "https://serienstream.to/r?t=example"
     monkeypatch.setattr(sto.SerienstreamEpisode, "provider_link", lambda *a: redirect)
     monkeypatch.setattr(
-        sto, "sto_get", lambda *a: SimpleNamespace(url=redirect, text="<html></html>")
+        sto,
+        "sto_get",
+        lambda *args, **kwargs: SimpleNamespace(url=redirect, text="<html></html>"),
     )
     solve = Mock(return_value=None)
     monkeypatch.setattr(captcha, "solve_sto_modal", solve)
@@ -163,3 +174,197 @@ def test_failed_modal_does_not_cache_serienstream_url(monkeypatch):
         with pytest.raises(ValueError, match="Failed to resolve provider URL"):
             _ = episode.stream_url
     assert solve.call_count == 2
+
+
+@pytest.mark.parametrize("site", ["aniworld", "serienstream"])
+@pytest.mark.parametrize("outcome", ["fresh", "still-gone", "hoster-gone"])
+def test_episode_only_refreshes_a_gone_player_link_once(monkeypatch, site, outcome):
+    if site == "aniworld":
+        origin = "https://aniworld.to"
+        episode_url = f"{origin}/anime/example/staffel-1/episode-1"
+        model = AniworldEpisode
+    else:
+        origin = f"https://{STO_DOMAINS[0]}"
+        episode_url = f"{origin}/serie/example/staffel-1/episode-1"
+        model = SerienstreamEpisode
+        monkeypatch.setattr(sto_http, "_active_idx", 0)
+    episode = model(
+        episode_url, selected_provider="VOE", selected_language="German Dub"
+    )
+
+    embed = "https://voe.sx/e/sample"
+    requested = []
+    episode_requests = 0
+
+    def get(url, **kwargs):
+        nonlocal episode_requests
+        requested.append(url)
+        if url == episode_url:
+            episode_requests += 1
+            return SimpleNamespace(
+                url=url,
+                status_code=200,
+                text=f'<button data-play-url="/r?t={episode_requests}" '
+                'data-language-id="1" data-language-label="Deutsch" '
+                'data-provider-name="VOE"></button>',
+                raise_for_status=Mock(),
+            )
+        if outcome == "hoster-gone":
+            final_url = embed
+        else:
+            final_url = url
+        if outcome == "fresh" and url == f"{origin}/r?t=2":
+            return SimpleNamespace(url=embed, status_code=200, raise_for_status=Mock())
+        return SimpleNamespace(
+            url=final_url,
+            status_code=410,
+            raise_for_status=Mock(side_effect=RuntimeError("HTTP 410 from hoster")),
+        )
+
+    monkeypatch.setattr(GLOBAL_SESSION, "get", get)
+    monkeypatch.setattr(sto_http, "_session", lambda: GLOBAL_SESSION)
+    monkeypatch.setattr(sto_http, "reset_sto_session", lambda: None)
+    if outcome == "hoster-gone":
+        with pytest.raises(RuntimeError, match="HTTP 410 from hoster") as exc:
+            _ = episode.provider_url
+        assert not isinstance(exc.value, PlayerLinkGone)
+        assert episode_requests == 1
+        return
+
+    if outcome == "fresh":
+        assert episode.provider_url == embed
+        assert episode.provider_url == embed
+    else:
+        with pytest.raises(PlayerLinkGone):
+            _ = episode.provider_url
+
+    assert requested == [episode_url, f"{origin}/r?t=1", episode_url, f"{origin}/r?t=2"]
+
+
+@pytest.mark.parametrize(
+    "model, series_url, setting",
+    [
+        (
+            AniworldEpisode,
+            "https://aniworld.to/anime/example",
+            "ANIWORLD_ANIWORLD_REMEMBER_TOKEN",
+        ),
+        (
+            SerienstreamEpisode,
+            "https://serienstream.to/serie/example",
+            "ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN",
+        ),
+    ],
+)
+def test_signed_in_episode_refreshes_a_gone_player_link(
+    monkeypatch, model, series_url, setting
+):
+    player_url = urljoin(series_url, "/r")
+    episode_url = f"{series_url}/staffel-1/episode-1"
+    embed = "https://voe.sx/e/sample"
+    episode = model(
+        episode_url, selected_provider="VOE", selected_language="German Dub"
+    )
+    monkeypatch.setattr(sto_http, "_active_idx", 0)
+    monkeypatch.setattr(sto_http, "_session", lambda: GLOBAL_SESSION)
+    monkeypatch.setenv(setting, "test-token")
+
+    def episode_page(index):
+        return SimpleNamespace(
+            url=episode_url,
+            status_code=200,
+            text=f'<button data-play-url="/r?t={index}" data-language-id="1" '
+            'data-language-label="Deutsch" data-provider-name="VOE"></button>',
+            raise_for_status=Mock(),
+        )
+
+    expired, fresh = Response(), Response()
+    expired.url, expired.status_code = f"{player_url}?t=1", 410
+    fresh.url, fresh.status_code = f"{player_url}?t=2", 302
+    fresh.headers["Location"] = embed
+    account_get = Mock(side_effect=[expired, fresh])
+    monkeypatch.setattr(
+        common_http,
+        "new_http_session",
+        lambda _: nullcontext(SimpleNamespace(get=account_get)),
+    )
+    public_get = Mock(
+        side_effect=[
+            episode_page(1),
+            episode_page(2),
+            SimpleNamespace(url=embed, raise_for_status=Mock()),
+        ]
+    )
+    monkeypatch.setattr(GLOBAL_SESSION, "get", public_get)
+
+    assert episode.provider_url == embed
+    assert [request.args[0] for request in public_get.call_args_list] == [
+        episode_url,
+        episode_url,
+        embed,
+    ]
+    assert all(
+        "Cookie" not in request.kwargs.get("headers", {})
+        for request in public_get.call_args_list
+    )
+    assert account_get.call_args_list == [
+        call(
+            f"{player_url}?t={index}",
+            headers={"Cookie": "remember_token=test-token"},
+            timeout=15,
+            allow_redirects=False,
+        )
+        for index in (1, 2)
+    ]
+
+
+@pytest.mark.parametrize("action", ["download", "watch", "syncplay"])
+@pytest.mark.parametrize("failure", [PlayerVerificationTimeout, PlayerLinkGone])
+def test_player_failure_stays_bounded_across_episode_actions(
+    monkeypatch, tmp_path, action, failure
+):
+    episode_dir = tmp_path / "Example"
+    episode_dir.mkdir()
+    path = episode_dir / "Episode 1.mkv"
+    partial = path.with_suffix(".temp_full.mkv")
+    partial.touch()
+    attempts = []
+
+    class Episode:
+        selected_language = "German Dub"
+        selected_path = tmp_path
+        _episode_path = path
+        _folder_path = _base_folder = episode_dir
+        _file_name = path.stem
+        _provider = "VOE"
+
+        @property
+        def selected_provider(self):
+            return self._provider
+
+        @selected_provider.setter
+        def selected_provider(self, value):
+            self._provider = value
+
+        def provider_attempt_order(self):
+            return ("VOE", "Filemoon")
+
+        @property
+        def stream_url(self):
+            attempts.append(self.selected_provider)
+            raise failure("Player did not open")
+
+    monkeypatch.setattr(common, "get_player_path", lambda: "mpv")
+    monkeypatch.setattr(common, "_mpv_args", lambda *args: [])
+    if failure is PlayerVerificationTimeout:
+        with pytest.raises(PlayerVerificationTimeout, match="Player did not open"):
+            getattr(common, action)(Episode())
+        assert attempts == ["VOE"]
+    else:
+        with pytest.raises(RuntimeError, match="VOE: .*Filemoon:"):
+            getattr(common, action)(Episode())
+        assert attempts == ["VOE", "Filemoon"]
+    if action == "download":
+        assert not partial.exists()
+        assert not episode_dir.exists()
+        assert tmp_path.is_dir()

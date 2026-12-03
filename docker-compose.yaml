@@ -16,6 +16,8 @@ services:
       - aniworld-data:/home/aniworld/.aniworld
 
     # Optionally load settings from a host file.
+    # For site sign-in, copy the site's remember_token cookie to one of these keys:
+    # ANIWORLD_ANIWORLD_REMEMBER_TOKEN (AniWorld) or ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN (SerienStream).
     # env_file:
     #   - ./.env
 
