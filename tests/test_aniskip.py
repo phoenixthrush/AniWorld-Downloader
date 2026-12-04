@@ -2,6 +2,7 @@
 
 from functools import partial
 from types import SimpleNamespace
+from unittest.mock import PropertyMock
 
 import pytest
 
@@ -119,3 +120,13 @@ def test_playback_without_skip_times(monkeypatch, playback, action, state):
 @pytest.mark.parametrize("skip_data", [None, {}, {"found": False}])
 def test_missing_skip_times_produce_no_arguments(skip_data):
     assert aniskip.build_mpv_flags(skip_data) == []
+
+
+def test_playback_reads_missing_skip_times_once(monkeypatch):
+    skip_times = PropertyMock(return_value=None)
+    episode = type("Episode", (), {"skip_times": skip_times})()
+    monkeypatch.setenv("ANIWORLD_ANISKIP", "1")
+
+    assert "--fs" in common._mpv_args(episode, "Example")
+
+    skip_times.assert_called_once_with()

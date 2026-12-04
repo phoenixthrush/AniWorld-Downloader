@@ -1613,10 +1613,7 @@ def _mpv_args(self, title):
     """AniSkip flags (when enabled) followed by the base mpv options."""
     # AniSkip: AniWorld only; ignore for serienstream.to
     aniskip_enabled = os.getenv("ANIWORLD_ANISKIP", "0") == "1"
-    if aniskip_enabled and hasattr(self, "skip_times"):
-        skip_times = self.skip_times
-    else:
-        skip_times = None
+    skip_times = getattr(self, "skip_times", None) if aniskip_enabled else None
 
     if skip_times:
         from ...aniskip import build_mpv_flags, setup_aniskip

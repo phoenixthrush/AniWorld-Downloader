@@ -3,6 +3,8 @@ import re
 from collections import defaultdict
 from urllib.parse import urljoin, urlparse
 
+from niquests.exceptions import RequestException
+
 from ...config import (
     ANIWORLD_EPISODE_PATTERN,
     GLOBAL_SESSION,
@@ -517,9 +519,35 @@ class AniworldEpisode:
 
         from ...aniskip import get_skip_times
 
-        mal_id = self.series.mal_id
-        if not mal_id or season_index >= len(mal_id):
-            logger.debug("No MAL ID for this season, skipping AniSkip")
-            return None
+        series = self.series
+        try:
+            mal_ids = series.mal_id
+            if not mal_ids:
+                logger.debug("No MAL ID for this season, skipping AniSkip")
+                return None
 
-        return get_skip_times(mal_id[season_index], self.season_episode_number)
+            episode_number = self.season_episode_number
+            if season_index >= len(mal_ids):
+                if len(mal_ids) == 1:
+                    entry = getattr(series, "_mal_continuous_entry", None)
+                    if entry:
+                        absolute = episode_number_from_title(self.title_en)
+                        if (
+                            absolute
+                            and absolute > episode_number
+                            and (entry.episodes is None or absolute <= entry.episodes)
+                        ):
+                            return get_skip_times(entry.mal_id, absolute)
+                return None
+
+            if len(mal_ids) > getattr(series, "season_count", len(mal_ids)):
+                for part in series._mal_season_parts.get(season_index + 1, []):
+                    if episode_number <= part.episodes:
+                        return get_skip_times(part.mal_id, episode_number)
+                    episode_number -= part.episodes
+                return None
+
+            return get_skip_times(mal_ids[season_index], episode_number)
+        except (CaptchaRequired, RequestException) as exc:
+            logger.debug("Could not read AniWorld season data for AniSkip: %s", exc)
+            return None

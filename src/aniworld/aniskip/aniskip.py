@@ -6,9 +6,7 @@ from niquests.exceptions import RequestException
 
 try:
     from ..config import GLOBAL_SESSION, MPV_SCRIPTS_DIR, logger
-    # from .jikan import get_all_seasons_by_query
 except ImportError:
-    # from aniworld.aniskip import get_all_seasons_by_query
     from aniworld.config import GLOBAL_SESSION, MPV_SCRIPTS_DIR, logger
 
 ANISKIP_API_URL = "https://api.aniskip.com/v1/skip-times/{}/{}?types=op&types=ed"
