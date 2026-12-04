@@ -15,9 +15,7 @@ services:
       # Persists the app's .env, database, and custom theme files.
       - aniworld-data:/home/aniworld/.aniworld
 
-    # Optionally load settings from a host file.
-    # For site sign-in, copy the site's remember_token cookie to one of these keys:
-    # ANIWORLD_ANIWORLD_REMEMBER_TOKEN (AniWorld) or ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN (SerienStream).
+    # Optionally load settings from a private host file.
     # env_file:
     #   - ./.env
 
@@ -115,6 +113,9 @@ services:
     #   ANIWORLD_WEBHOOK_BODY: ""
 
     #   # Browser and CAPTCHA
+    #   # Prefer a private env_file for actual site token values.
+    #   ANIWORLD_ANIWORLD_REMEMBER_TOKEN: ""  # aniworld.to
+    #   ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN: ""  # serienstream.to
     #   ANIWORLD_UBLOCK: "0"
     #   ANIWORLD_CAPTCHA_VISIBLE: "auto"  # auto | 1 | 0
     #   ANIWORLD_CAPTCHA_TIMEOUT: ""

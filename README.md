@@ -67,6 +67,9 @@ For CAPTCHA browser visibility, manual solving, timeouts, and debug logs, see [C
 
 Reuse your AniWorld or SerienStream login with `ANIWORLD_ANIWORLD_REMEMBER_TOKEN` or `ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN`, or sign in through the local CLI's browser. See the [account session guide](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration#aniworld-and-serienstream-account-sessions).
 
+> [!WARNING]
+> Site-token support was introduced in v5.8.0. Use tokens at your own risk. The account consequences of high-volume downloads are unknown, and any restrictions or bans fall outside this project's support. See the [account-use notice](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration#account-use-and-restrictions).
+
 ## Supported Sites
 
 AniWorld and SerienStream are the main focus of the project.
@@ -234,7 +237,7 @@ If the project has been useful, a star, a contribution, or a [donation](https://
 
 ## Legal Disclaimer
 
-AniWorld Downloader is a client-side tool that saves downloads to locations you choose. It does not operate a media-hosting service for third-party sites.
+AniWorld Downloader is an independent client-side tool, unaffiliated with the supported sites and stream providers. It saves downloads to locations you choose and relies on third-party services for content hosting.
 
 You are responsible for how you use it and for following the laws and terms that apply where you live. The project is provided "as is". Its maintainers are not responsible for third-party content, external links, or the availability, accuracy, legality, or reliability of outside services.
 
