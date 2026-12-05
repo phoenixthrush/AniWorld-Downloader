@@ -33,6 +33,51 @@ def test_season_and_metadata_extraction(base):
     )
 
 
+def test_series_metadata_groups_keep_link_order_and_the_first_matching_group():
+    series = SerienstreamSeries("https://serienstream.to/serie/from")
+    series._SerienstreamSeries__html = """
+        <li class="series-group"><strong class="me-1">Genre:</strong>
+            <a href="/genre/horror" class="link-light"> Horror </a>
+            <a href="/genre/drama" class="link-light">Drama</a>
+        </li>
+        <li class="series-group"><strong class="me-1">Genre:</strong>
+            <a href="/genre/comedy" class="link-light">Comedy</a>
+        </li>
+        <li class="series-group"><strong class="me-1">Regisseur:</strong>
+            <a href="/regisseur/a" class="link-light">A</a>
+            <span class="extra-items d-none"><a href="/regisseur/b" class="link-light">B</a></span>
+        </li>
+        <li class="series-group"><strong class="me-1">Besetzung:</strong>
+            <a href="/schauspieler/c" class="link-light">C &amp; D</a>
+        </li>
+        <li class="series-group"><strong class="me-1">Produzent:</strong>
+            <a href="/produzent/e" class="link-light">E</a>
+        </li>
+        <li class="series-group"><strong class="me-1">Land:</strong>
+            <a href="/land/usa" class="link-light">USA</a>
+            <a href="/land/kanada" class="link-light">Kanada</a>
+        </li>
+    """
+
+    assert series.genres == ["Horror", "Drama"]
+    assert series.directors == ["A", "B"]
+    assert series.actors == ["C &amp; D"]
+    assert series.producer == ["E"]
+    assert series.country == "USA"
+
+
+def test_series_metadata_groups_without_links_use_empty_defaults():
+    series = SerienstreamSeries("https://serienstream.to/serie/from")
+    series._SerienstreamSeries__html = """
+        <li class="series-group"><strong class="me-1">Land:</strong>
+            <a href="/land/usa" class="other-link">USA</a>
+        </li>
+    """
+
+    assert series.genres == series.directors == series.actors == series.producer == []
+    assert series.country is None
+
+
 @pytest.mark.parametrize("base", BASES)
 def test_episode_extraction(base):
     series = SerienstreamSeries("https://serienstream.to/serie/from")
