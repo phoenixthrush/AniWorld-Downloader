@@ -106,7 +106,7 @@ def test_which_sites_a_fresh_install_shows():
         "burningseries": False,
         "filmpalast": True,
         "filmo": True,
-        "moflix": True,
+        "moflix": False,
     }
 
 

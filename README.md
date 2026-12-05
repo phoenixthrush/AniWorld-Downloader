@@ -82,7 +82,7 @@ See the [supported sites documentation](https://www.phoenixthrush.com/AniWorld-D
 | SerienStream | Series | CLI, Python, Web UI | Enabled |
 | MegaKino | Movies and series | CLI, Python, Web UI | Enabled |
 | Filmo | Movies | CLI, Python, Web UI | Enabled |
-| Moflix | Movies and series | CLI, Python, Web UI | Enabled |
+| Moflix | Movies and series | CLI, Python, Web UI | Disabled |
 | MangaFire | Manga | CLI, Python, Web UI | Enabled |
 | FilmPalast | Movies | CLI, Python, Web UI | Enabled |
 | Hanime | Adult animation | CLI, Python, Web UI | Disabled |

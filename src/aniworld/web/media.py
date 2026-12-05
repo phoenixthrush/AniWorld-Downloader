@@ -58,10 +58,9 @@ SITE_ORDER = (
     "mangafire",
 )
 
-# Sites nobody gets unless they ask: adult content, or a site that cannot be
-# used without work on the user's side. Every other site starts on.
+# These tabs start disabled because of adult content or browser verification.
 SITES_OFF_BY_DEFAULT = frozenset(
-    {"htv", "hentaitv", "hentaihaven", "burningseries", "kinox"}
+    {"htv", "hentaitv", "hentaihaven", "burningseries", "kinox", "moflix"}
 )
 
 # Sites that stream from their own player instead of a hoster. Each carries one
