@@ -12,27 +12,11 @@ from . import paths
 logger = get_logger(__name__)
 
 
-def _detect_working_providers():
-    """Keep only providers whose extractor is actually implemented.
-
-    Calling the extractor with an empty URL is enough: unimplemented ones raise
-    NotImplementedError, working ones fail on the bogus input instead.
-    """
-    working = []
-    for provider in SUPPORTED_PROVIDERS:
-        function = provider_functions.get(f"get_direct_link_from_{provider.lower()}")
-        if function is None:
-            continue
-        try:
-            function("")
-        except NotImplementedError:
-            continue
-        except Exception:
-            working.append(provider)
-    return tuple(working)
-
-
-WORKING_PROVIDERS = _detect_working_providers()
+WORKING_PROVIDERS = tuple(
+    provider
+    for provider in SUPPORTED_PROVIDERS
+    if f"get_direct_link_from_{provider.lower()}" in provider_functions
+)
 _PROVIDER_BY_LOWER = {p.lower(): p for p in WORKING_PROVIDERS}
 
 

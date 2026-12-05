@@ -1,9 +1,12 @@
 """Poster handling, site keys and detecting what is already downloaded."""
 
+from importlib.util import module_from_spec
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from aniworld import extractors
 from aniworld.models.mangafire_to import series as mangafire
 from aniworld.web import db, media
 
@@ -263,6 +266,25 @@ def test_mangafire_retries_after_a_captcha(monkeypatch):
 def test_only_implemented_providers_are_offered():
     assert media.WORKING_PROVIDERS, "at least one provider must be usable"
     assert "VOE" in media.WORKING_PROVIDERS
+
+
+def test_web_import_lists_registered_hosters_without_calling_them(monkeypatch):
+    extract = Mock()
+    monkeypatch.setattr(
+        extractors,
+        "provider_functions",
+        {
+            "get_direct_link_from_vidara": extract,
+            "get_preview_image_link_from_filemoon": extract,
+            "get_direct_link_from_voe": extract,
+            "get_direct_link_from_other": extract,
+        },
+    )
+    loaded_media = module_from_spec(media.__spec__)
+    media.__spec__.loader.exec_module(loaded_media)
+
+    extract.assert_not_called()
+    assert loaded_media.WORKING_PROVIDERS == ("VOE", "Vidara")
 
 
 # ---------------------------------------------------------------------------
