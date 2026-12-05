@@ -919,6 +919,26 @@ def _download_direct_http(episode_path, stream_url, file_name):
         _reset_ffmpeg_progress(active=False)
 
 
+def _assemble_local_hls(
+    video_path, audio_path, output_path, video_codec, stream_metadata, label
+):
+    """Write downloaded HLS media to one file, using separate audio when present."""
+    video = ffmpeg.input(str(video_path))
+    inputs = (video,)
+    if audio_path is not None:
+        inputs = (video.video, ffmpeg.input(str(audio_path)).audio)
+    _run_ffmpeg_with_progress(
+        ffmpeg.output(
+            *inputs,
+            str(output_path),
+            vcodec=video_codec,
+            acodec="copy",
+            **stream_metadata,
+        ),
+        label=label,
+    )
+
+
 def _download_hls_stream(
     episode_path, stream_url, file_name, audio_lang="jpn", owner=None
 ):
@@ -926,6 +946,7 @@ def _download_hls_stream(
     ep_label = file_name or ""
     temp_full = episode_path.with_suffix(".temp_full.mkv")
     temp_prefix = episode_path.with_suffix(".hanime_hls")
+    stream_metadata = {"metadata:s:a:0": f"language={audio_lang}"}
 
     try:
         logger.debug(f"[DOWNLOADING] {ep_label} via HLS stream")
@@ -953,23 +974,14 @@ def _download_hls_stream(
             written = []
 
         if written:
-            if len(written) > 1:
-                node = ffmpeg.output(
-                    ffmpeg.input(str(written[0])).video,
-                    ffmpeg.input(str(written[1])).audio,
-                    str(temp_full),
-                    vcodec=video_codec,
-                    acodec="copy",
-                    **{"metadata:s:a:0": f"language={audio_lang}"},
-                )
-            else:
-                node = ffmpeg.input(str(written[0])).output(
-                    str(temp_full),
-                    vcodec=video_codec,
-                    acodec="copy",
-                    **{"metadata:s:a:0": f"language={audio_lang}"},
-                )
-            _run_ffmpeg_with_progress(node, label=ep_label)
+            _assemble_local_hls(
+                written[0],
+                written[1] if len(written) > 1 else None,
+                temp_full,
+                video_codec,
+                stream_metadata,
+                ep_label,
+            )
         else:
             _download_full_stream(
                 stream_url,
@@ -983,7 +995,7 @@ def _download_hls_stream(
                     ),
                 },
                 headers,
-                {"metadata:s:a:0": f"language={audio_lang}"},
+                stream_metadata,
                 video_codec,
                 ep_label,
                 audio_lang,
@@ -1271,21 +1283,13 @@ def _download_full_stream(
             logger.debug(f"[HLS] manual fetch not used ({exc}); using FFmpeg")
         else:
             try:
-                video = ffmpeg.input(str(video_path))
-                inputs = (
-                    (video.video, ffmpeg.input(str(audio_path)).audio)
-                    if audio_path is not None
-                    else (video,)
-                )
-                _run_ffmpeg_with_progress(
-                    ffmpeg.output(
-                        *inputs,
-                        str(temp_full),
-                        vcodec=video_codec,
-                        acodec="copy",
-                        **stream_metadata,
-                    ),
-                    label=ep_label,
+                _assemble_local_hls(
+                    video_path,
+                    audio_path,
+                    temp_full,
+                    video_codec,
+                    stream_metadata,
+                    ep_label,
                 )
                 return
             finally:
@@ -1431,23 +1435,14 @@ def download(self):
                         if result is not None:
                             video_path, audio_path = result
                             try:
-                                if audio_path is not None:
-                                    node = ffmpeg.output(
-                                        ffmpeg.input(str(video_path)).video,
-                                        ffmpeg.input(str(audio_path)).audio,
-                                        str(temp_full),
-                                        vcodec=video_codec,
-                                        acodec="copy",
-                                        **stream_metadata,
-                                    )
-                                else:
-                                    node = ffmpeg.input(str(video_path)).output(
-                                        str(temp_full),
-                                        vcodec=video_codec,
-                                        acodec="copy",
-                                        **stream_metadata,
-                                    )
-                                _run_ffmpeg_with_progress(node, label=ep_label)
+                                _assemble_local_hls(
+                                    video_path,
+                                    audio_path,
+                                    temp_full,
+                                    video_codec,
+                                    stream_metadata,
+                                    ep_label,
+                                )
                                 rendition_done = True
                             finally:
                                 cleanup_temp_files(temp_prefix)
