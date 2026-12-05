@@ -23,6 +23,19 @@ def player_buttons(html):
     return parser.buttons
 
 
+def require_provider_link(episode):
+    """Look up the selected language and hoster, raising when the link is missing."""
+    language = episode.selected_language
+    provider = episode.selected_provider
+    link = episode.provider_link(language, provider)
+    if link is None:
+        raise ValueError(
+            f"Language '{language}' with provider '{provider}' is not available for "
+            f"episode: {episode.url}"
+        )
+    return link
+
+
 def resolve_stream_url(episode):
     """Resolve a provider URL and reject missing extractors or empty results."""
     from ...extractors import provider_functions

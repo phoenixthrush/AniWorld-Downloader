@@ -4,6 +4,7 @@ import base64
 import json
 from html import escape
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -27,6 +28,48 @@ from aniworld.models import (
 )
 from aniworld.models.common.extraction import resolve_stream_url
 from aniworld.models.hentaihaven import HentaiHavenEpisode
+
+
+@pytest.mark.parametrize(
+    ("model", "url"),
+    [
+        (AniworldEpisode, "https://aniworld.to/anime/example/staffel-1/episode-1"),
+        (
+            SerienstreamEpisode,
+            "https://serienstream.to/serie/example/staffel-1/episode-1",
+        ),
+        (FilmPalastEpisode, "https://filmpalast.to/stream/example"),
+        (MegaKinoEpisode, "https://megakino.example/films/123-example.html"),
+    ],
+)
+def test_redirect_lookup_retries_missing_links_and_caches_each_selection(
+    monkeypatch, model, url
+):
+    episode = model(url, selected_language="German Dub", selected_provider="VOE")
+    lookup = Mock(return_value=None)
+    monkeypatch.setattr(episode, "provider_link", lookup)
+
+    with pytest.raises(ValueError) as exc:
+        _ = episode.redirect_url
+    assert str(exc.value) == (
+        "Language 'German Dub' with provider 'VOE' is not available for "
+        f"episode: {episode.url}"
+    )
+
+    lookup.return_value = "https://host.example/first"
+    assert episode.redirect_url == episode.redirect_url == lookup.return_value
+    assert lookup.call_count == 2
+    lookup.assert_called_with("German Dub", "VOE")
+
+    episode.selected_provider = "Vidmoly"
+    lookup.return_value = "https://host.example/second"
+    assert episode.redirect_url == lookup.return_value
+    lookup.assert_called_with("German Dub", "Vidmoly")
+
+    episode.selected_language = "English Dub"
+    lookup.return_value = "https://host.example/third"
+    assert episode.redirect_url == lookup.return_value
+    lookup.assert_called_with(episode.selected_language, "Vidmoly")
 
 
 @pytest.mark.parametrize(

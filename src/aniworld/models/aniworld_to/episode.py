@@ -26,7 +26,11 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from ..common.extraction import player_buttons, resolve_stream_url
+from ..common.extraction import (
+    player_buttons,
+    require_provider_link,
+    resolve_stream_url,
+)
 from ..common.http import (
     CaptchaRequired,
     PlayerLinkGone,
@@ -161,14 +165,7 @@ class AniworldEpisode:
     @property
     def redirect_url(self):
         if self.__redirect_url is None:
-            link = self.provider_link(self.selected_language, self.selected_provider)
-            if link is None:
-                raise ValueError(
-                    f"Language '{self.selected_language}' with provider "
-                    f"'{self.selected_provider}' is not available for "
-                    f"episode: {self.url}"
-                )
-            self.__redirect_url = link
+            self.__redirect_url = require_provider_link(self)
         return self.__redirect_url
 
     def _fetch_player_redirect(self):
