@@ -252,25 +252,31 @@ def test_tenrai_paces_only_requests_over_the_burst_limit(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("listed_count", "episode_number", "expected"),
+    ("parts", "listed_count", "episode_number", "expected"),
     [
-        (11, 6, (200, 6)),
-        (11, 7, (300, 1)),
-        (11, 11, (350, 1)),
-        (10, 7, (300, 1)),
-        (9, 7, None),
+        ("split", 11, 6, (200, 6)),
+        ("split", 11, 7, (300, 1)),
+        ("split", 11, 11, (350, 1)),
+        ("split", 10, 7, (300, 1)),
+        ("split", 9, 7, None),
+        ("special", 7, 6, (200, 6)),
+        ("special", 7, 7, (350, 1)),
+        ("special", 8, 7, None),
+        ("tv_only", 7, 7, (200, 7)),
     ],
 )
 def test_aniskip_maps_a_combined_aniworld_season(
-    monkeypatch, listed_count, episode_number, expected
+    monkeypatch, parts, listed_count, episode_number, expected
 ):
-    franchise = (
+    franchise = [
         tenrai.AnimeEntry(100, "TV", 12),
         tenrai.AnimeEntry(150, "OVA", 1),
         tenrai.AnimeEntry(200, "TV", 6),
-        tenrai.AnimeEntry(300, "TV", 4),
-        tenrai.AnimeEntry(350, "TV Special", 1),
-    )
+    ]
+    if parts == "split":
+        franchise.append(tenrai.AnimeEntry(300, "TV", 4))
+    if parts != "tv_only":
+        franchise.append(tenrai.AnimeEntry(350, "TV Special", 1))
     monkeypatch.setattr(tenrai, "_lookup_seasons", lambda query, start_year: franchise)
     seasons = [
         SimpleNamespace(are_movies=False, season_number=1, episode_count=12),

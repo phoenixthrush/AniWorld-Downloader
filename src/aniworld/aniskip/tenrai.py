@@ -269,13 +269,18 @@ def get_continuous_tv_entry(query, *, start_year=None):
     return entries[0] if len(entries) == 1 else None
 
 
-def align_season_parts(query, episode_counts, *, start_year=None):
-    """Align split MAL entries to AniWorld seasons by exact episode totals."""
-    entries = iter(
+def get_season_parts(query, *, start_year=None):
+    """Return the TV entries and specials that can make up an AniWorld season."""
+    return [
         entry
         for entry in _franchise(query, start_year)
         if entry.media_type in {"TV", "TV Special"}
-    )
+    ]
+
+
+def align_season_parts(query, episode_counts, *, start_year=None):
+    """Align split MAL entries to AniWorld seasons by exact episode totals."""
+    entries = iter(get_season_parts(query, start_year=start_year))
     entry = next(entries, None)
     for remaining in episode_counts:
         if remaining <= 0:

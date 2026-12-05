@@ -540,14 +540,20 @@ class AniworldEpisode:
                             return get_skip_times(entry.mal_id, absolute)
                 return None
 
-            if len(mal_ids) > getattr(series, "season_count", len(mal_ids)):
-                for part in series._mal_season_parts.get(season_index + 1, []):
-                    if episode_number <= part.episodes:
-                        return get_skip_times(part.mal_id, episode_number)
-                    episode_number -= part.episodes
-                return None
+            mal_id = mal_ids[season_index]
+            if len(mal_ids) <= getattr(series, "season_count", len(mal_ids)):
+                # AniWorld can append a special without adding another TV entry.
+                tv_count = getattr(series, "_mal_tv_counts_before_special", {}).get(
+                    mal_id
+                )
+                if not isinstance(tv_count, int) or not 0 < tv_count < episode_number:
+                    return get_skip_times(mal_id, episode_number)
 
-            return get_skip_times(mal_ids[season_index], episode_number)
+            for part in series._mal_season_parts.get(season_index + 1, ()):
+                if episode_number <= part.episodes:
+                    return get_skip_times(part.mal_id, episode_number)
+                episode_number -= part.episodes
+            return None
         except (CaptchaRequired, RequestException) as exc:
             logger.debug("Could not read AniWorld season data for AniSkip: %s", exc)
             return None
