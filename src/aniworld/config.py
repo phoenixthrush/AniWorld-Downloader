@@ -13,7 +13,12 @@ import certifi
 from niquests import Session
 from packaging.version import parse as parse_version
 
-from .env import CA_BUNDLE_ENV_VARS, initialize_app_env, resolve_env_directory
+from .env import (
+    CA_BUNDLE_ENV_VARS,
+    ENV_TEMPLATE_PATH,
+    initialize_app_env,
+    resolve_env_directory,
+)
 from .logger import get_logger
 
 VERSION = None
@@ -56,7 +61,7 @@ def is_newest_version() -> bool:
 
 # Resolve the app directory and load its .env file whenever config is imported.
 ANIWORLD_CONFIG_DIR = initialize_app_env(
-    Path(__file__).resolve().parent / ".env.example",
+    ENV_TEMPLATE_PATH,
     Path.home() / ".aniworld",
 )
 

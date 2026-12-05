@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 
+from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
 from .anime4k import anime4k
@@ -13,6 +14,7 @@ from .config import (
     VERSION,
     get_latest_version,
 )
+from .env import CA_BUNDLE_ENV_VARS, ENV_TEMPLATE_PATH
 from .logger import get_logger
 
 logger = get_logger(__name__)
@@ -153,6 +155,31 @@ Notes
 """.strip()
 
 
+def _print_startup_environment():
+    sensitive_settings = {
+        "ANIWORLD_ANIWORLD_REMEMBER_TOKEN",
+        "ANIWORLD_DISCORD_TOKEN",
+        "ANIWORLD_OIDC_CLIENT_SECRET",
+        "ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN",
+        "ANIWORLD_SYNCPLAY_PASSWORD",
+        "ANIWORLD_WEB_ADMIN_PASS",
+        "ANIWORLD_WEBHOOK_BODY",
+        "ANIWORLD_WEBHOOK_URL",
+        "ANIWORLD_WEBHOOK_HEADERS",
+    }
+    settings = set(dotenv_values(ENV_TEMPLATE_PATH, interpolate=False))
+    settings.update(CA_BUNDLE_ENV_VARS)
+    lines = ["AniWorld startup environment"]
+    for key in sorted(settings):
+        value = os.getenv(key, "")
+        if value and key in sensitive_settings:
+            display = "XXXXXXXX"
+        else:
+            display = repr(value) if value else ""
+        lines.append(f"{key}={display}")
+    print("\n".join(lines), file=sys.stderr)
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         prog="aniworld",
@@ -171,7 +198,10 @@ def parse_args():
     # =========================
     general = parser.add_argument_group("General Options")
     general.add_argument(
-        "-d", "--debug", action="store_true", help="Enable debug logging"
+        "-d",
+        "--debug",
+        action="store_true",
+        help="Enable debug logging and show startup environment settings",
     )
     general.add_argument(
         "-V",
@@ -436,11 +466,6 @@ def parse_args():
             else output_path
         )
 
-    if args.anime4k:
-        mode = args.anime4k.lower()
-        logger.debug(f"Anime4K upscaling set to: {mode}")
-        anime4k(mode)
-
     if args.debug:
         os.environ["ANIWORLD_DEBUG_MODE"] = "1"
 
@@ -459,6 +484,16 @@ def parse_args():
             os.environ["ANIWORLD_SYNCPLAY_USERNAME"] = args.syncplay_username
         if args.syncplay_password:
             os.environ["ANIWORLD_SYNCPLAY_PASSWORD"] = args.syncplay_password
+
+    if os.getenv("ANIWORLD_DEBUG_MODE") == "1" and (
+        not args.web_ui or os.getenv("WERKZEUG_RUN_MAIN") != "true"
+    ):
+        _print_startup_environment()
+
+    if args.anime4k:
+        mode = args.anime4k.lower()
+        logger.debug(f"Anime4K upscaling set to: {mode}")
+        anime4k(mode)
 
     if args.episode_file:
         try:

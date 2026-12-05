@@ -8,6 +8,7 @@ from dotenv import dotenv_values, load_dotenv
 
 # match lines like KEY=VALUE, ignoring comments and blank lines
 ENV_LINE_RE = re.compile(r"^([^#\n=]+?)=(.*)$")
+ENV_TEMPLATE_PATH = Path(__file__).resolve().with_name(".env.example")
 CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
 
 
