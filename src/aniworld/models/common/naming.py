@@ -14,9 +14,30 @@ from .numbering import (
 )
 
 
+def unquote_template(template):
+    if len(template) >= 2 and template[0] in "\"'" and template[-1] == template[0]:
+        return template[1:-1]
+    return template
+
+
+def naming_template():
+    return unquote_template(os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE))
+
+
+def split_template_extension(template):
+    stem, dot, extension = template.rpartition(".")
+    if dot and "/" not in extension and stem.rpartition("/")[2]:
+        return stem, extension.strip()
+    return template, ""
+
+
+def naming_extension():
+    return split_template_extension(naming_template())[1] or "mkv"
+
+
 def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     """Render the existing AniWorld/SerienStream template with one episode number."""
-    template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+    template = naming_template()
     values = {
         "title": episode.series.title_cleaned,
         "year": episode.series.release_year,
@@ -38,14 +59,13 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     if parts:
         base /= parts[0].format(**values)
     folder = base / parts[1].format(**values) if len(parts) > 1 else base
-    if "." in filename:
-        filename = filename.rsplit(".", 1)[0]
+    filename, _ = split_template_extension(filename)
     return base, folder / f"{filename.format(**values)}.{episode._file_extension}"
 
 
 def legacy_numbered_episode_paths(episode):
     """Yield the paths rendered before percent placeholders worked in folders."""
-    template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+    template = naming_template()
     if "%" not in template.rpartition("/")[0]:
         return
     for number in dict.fromkeys(
@@ -103,6 +123,7 @@ def existing_numbered_episode_path(episode):
 
 def template_path(root, template, values, *, is_series, movie_folder=True):
     """Format all path components, keeping metadata inside each component."""
+    template = unquote_template(template)
     for key in values:
         template = template.replace(f"%{key}%", f"{{{key}}}")
     values = {key: clean_title(str(value or "")) for key, value in values.items()}
@@ -113,6 +134,9 @@ def template_path(root, template, values, *, is_series, movie_folder=True):
         parts[-1] = parts[-1].replace("S{season}E{episode}", "")
         if not movie_folder:
             parts = parts[-1:]
+    stem, extension = split_template_extension(parts[-1])
+    if extension:
+        parts[-1] = f"{stem}.{extension}"
     formatted = []
     for part in parts:
         part = part.format(**values)
@@ -126,4 +150,4 @@ def template_path(root, template, values, *, is_series, movie_folder=True):
     if not formatted:
         raise ValueError("Naming template does not produce a filename")
     path = Path(root).expanduser().joinpath(*formatted)
-    return path if Path(parts[-1]).suffix else Path(f"{path}.mkv")
+    return path if extension else Path(f"{path}.mkv")

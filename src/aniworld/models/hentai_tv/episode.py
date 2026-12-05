@@ -1,5 +1,4 @@
 import json
-import os
 import re
 from html import unescape
 from pathlib import Path
@@ -10,7 +9,6 @@ from niquests.exceptions import HTTPError
 from ...config import (
     GLOBAL_SESSION,
     HENTAI_TV_EPISODE_PATTERN,
-    NAMING_TEMPLATE,
     Audio,
     Subtitles,
 )
@@ -23,6 +21,7 @@ from ..common.common import (
 )
 from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
+from ..common.naming import naming_extension, naming_template, split_template_extension
 from ..common.paths import resolve_download_path
 from .http import get_response
 from .page import page_objects
@@ -300,7 +299,7 @@ class HentaiTVEpisode:
 
     @property
     def _naming_parts(self):
-        return os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE).split("/")
+        return naming_template().split("/")
 
     def _format_naming_part(self, template):
         values = {
@@ -333,15 +332,12 @@ class HentaiTVEpisode:
 
     @property
     def _file_name(self):
-        template = self._naming_parts[-1]
-        if "." in template:
-            template = template.rsplit(".", 1)[0]
+        template, _ = split_template_extension(self._naming_parts[-1])
         return self._format_naming_part(template)
 
     @property
     def _file_extension(self):
-        template = self._naming_parts[-1]
-        return (template.rsplit(".", 1)[-1] or "mkv") if "." in template else "mkv"
+        return naming_extension()
 
     @property
     def _episode_path(self):

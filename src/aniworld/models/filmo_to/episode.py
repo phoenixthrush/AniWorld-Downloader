@@ -14,6 +14,7 @@ from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
 from ..common.extraction import resolve_stream_url
 from ..common.http import CaptchaRequired, get_session, is_captcha_page
+from ..common.naming import naming_extension
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 
@@ -304,10 +305,7 @@ class FilmoEpisode:
 
     @property
     def _file_extension(self):
-        return (
-            Path(os.getenv("ANIWORLD_NAMING_TEMPLATE", "movie.mkv")).suffix.lstrip(".")
-            or "mkv"
-        )
+        return naming_extension()
 
     @property
     def _episode_path(self):

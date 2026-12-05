@@ -8,7 +8,6 @@ try:
     from ...config import (
         FILMPALAST_HOST_PATTERN,
         GLOBAL_SESSION,
-        NAMING_TEMPLATE,
         Audio,
         Subtitles,
         build_provider_attempt_order,
@@ -27,13 +26,13 @@ try:
     )
     from ..common.extraction import resolve_stream_url
     from ..common.http import get_html
+    from ..common.naming import naming_extension
     from ..common.paths import resolve_download_path
     from ..common.provider_map import host_to_provider
 except ImportError:
     from aniworld.config import (
         FILMPALAST_HOST_PATTERN,
         GLOBAL_SESSION,
-        NAMING_TEMPLATE,
         Audio,
         Subtitles,
         build_provider_attempt_order,
@@ -56,6 +55,7 @@ except ImportError:
     )
     from aniworld.models.common.extraction import resolve_stream_url
     from aniworld.models.common.http import get_html
+    from aniworld.models.common.naming import naming_extension
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
 
@@ -354,13 +354,7 @@ class FilmPalastEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_part = naming_template.split("/")[-1]
-            if "." in file_part:
-                ext = file_part.rsplit(".", 1)[-1]
-                self.__file_extension = ext if ext else "mkv"
-            else:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property

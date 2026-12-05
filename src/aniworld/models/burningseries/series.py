@@ -32,6 +32,7 @@ try:
     from ..common.common import watch as episode_watch
     from ..common.extraction import resolve_stream_url
     from ..common.http import get_html, get_session
+    from ..common.naming import naming_extension
     from ..common.paths import resolve_download_path
     from ..common.provider_map import host_to_provider
 except ImportError:
@@ -50,6 +51,7 @@ except ImportError:
     from aniworld.models.common.common import watch as episode_watch
     from aniworld.models.common.extraction import resolve_stream_url
     from aniworld.models.common.http import get_html, get_session
+    from aniworld.models.common.naming import naming_extension
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
 
@@ -487,13 +489,7 @@ class BurningSeriesEpisode(_BSLanguageMixin):
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            from ...config import NAMING_TEMPLATE
-
-            template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            tail = template.rstrip('"').split("/")[-1]
-            self.__file_extension = (
-                tail.rsplit(".", 1)[-1] if "." in tail else "mkv"
-            ) or "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property

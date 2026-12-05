@@ -5,7 +5,6 @@ from html import unescape
 from urllib.parse import urlsplit
 
 from ...config import (
-    NAMING_TEMPLATE,
     SERIENSTREAM_EPISODE_PATTERN,
     STO_ALL_HOSTS,
     STO_DOMAINS,
@@ -29,7 +28,7 @@ from ..common.http import (
     PlayerLinkGone,
     get_saved_login_player,
 )
-from ..common.naming import existing_numbered_episode_path
+from ..common.naming import existing_numbered_episode_path, naming_extension
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
 from .http import response_text, sto_get, sto_host, sto_rewrite
@@ -388,13 +387,7 @@ class SerienstreamEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_part = naming_template.split("/")[-1]
-            if "." in file_part:
-                ext = file_part.rsplit(".", 1)[-1]
-                self.__file_extension = ext if ext else "mkv"
-            else:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property

@@ -129,8 +129,9 @@ def test_symlink_root_is_preserved(model, home, tmp_path):
 @pytest.mark.parametrize(
     "cls,url", MODELS[:-1], ids=[cls.__name__ for cls, _ in MODELS[:-1]]
 )
+@pytest.mark.parametrize("quote,extension", [("", "mkv"), ('"', "mp4"), ("'", "MP4")])
 def test_changing_selected_root_updates_complete_video_path(
-    cls, url, home, monkeypatch
+    cls, url, quote, extension, home, monkeypatch
 ):
     series = SimpleNamespace(
         title_cleaned="Example", release_year="2024", imdb="", raw_franchise_videos=[]
@@ -150,11 +151,13 @@ def test_changing_selected_root_updates_complete_video_path(
         monkeypatch.setattr(cls, name, value, raising=False)
     monkeypatch.setenv(
         "ANIWORLD_NAMING_TEMPLATE",
-        "{title}/Season {season}/{title} S{season}E{episode}.mkv",
+        f"{quote}{{title}}/Season {{season}}/{{title}} S{{season}}E{{episode}}.{extension}{quote}",
     )
     episode = cls(url, selected_path="~/First")
     old_path = episode._episode_path
     relative = old_path.relative_to(home / "First")
+    assert old_path.suffix == f".{extension}"
+    assert not any(part.startswith(('"', "'")) for part in relative.parts)
     episode.selected_path = "Second"
     assert episode._episode_path == home / "Second" / relative
     assert episode._episode_path != old_path

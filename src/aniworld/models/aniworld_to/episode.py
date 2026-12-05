@@ -11,7 +11,6 @@ from ...config import (
     INVERSE_LANG_KEY_MAP,
     LANG_KEY_MAP,
     LANG_LABELS,
-    NAMING_TEMPLATE,
     aniworld_page_url,
     build_provider_attempt_order,
     logger,
@@ -35,7 +34,7 @@ from ..common.http import (
     get_saved_login_player,
     raise_for_gone_player_link,
 )
-from ..common.naming import existing_numbered_episode_path
+from ..common.naming import existing_numbered_episode_path, naming_extension
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
 from .markup import class_content, text
@@ -249,13 +248,7 @@ class AniworldEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_part = naming_template.split("/")[-1]
-            if "." in file_part:
-                ext = file_part.rsplit(".", 1)[-1]
-                self.__file_extension = ext if ext else "mkv"
-            else:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property

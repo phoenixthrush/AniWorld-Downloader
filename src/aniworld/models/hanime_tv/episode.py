@@ -1,9 +1,7 @@
-import os
 import re
 from html import unescape
 from pathlib import Path
 
-from ...config import NAMING_TEMPLATE
 from ...extractors.provider.hanime_tv import (
     fetch_hanime_api_data,
     get_direct_link_from_hanime_tv,
@@ -18,6 +16,7 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
+from ..common.naming import naming_extension, naming_template, split_template_extension
 from ..common.paths import resolve_download_path
 from .series import HanimeTVSeries
 
@@ -278,8 +277,7 @@ class HanimeTVEpisode:
     @property
     def _base_folder(self):
         if self.__base_folder is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            parts = naming_template.split("/")
+            parts = naming_template().split("/")
             if len(parts) <= 1:
                 self.__base_folder = Path(self.selected_path)
             else:
@@ -300,8 +298,7 @@ class HanimeTVEpisode:
     @property
     def _folder_path(self):
         if self.__folder_path is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            parts = naming_template.split("/")
+            parts = naming_template().split("/")
             if len(parts) <= 2:
                 self.__folder_path = self._base_folder
             else:
@@ -320,11 +317,9 @@ class HanimeTVEpisode:
     @property
     def _file_name(self):
         if self.__file_name is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_template = naming_template.split("/")[-1]
-
-            if "." in file_template:
-                file_template = ".".join(file_template.split(".")[:-1])
+            file_template, _ = split_template_extension(
+                naming_template().rpartition("/")[2]
+            )
 
             file_template = file_template.replace("%title%", "{title}")
             file_template = file_template.replace("%year%", "{year}")
@@ -348,13 +343,7 @@ class HanimeTVEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            file_part = naming_template.split("/")[-1]
-            if "." in file_part:
-                ext = file_part.rsplit(".", 1)[-1]
-                self.__file_extension = ext if ext else "mkv"
-            else:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property

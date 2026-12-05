@@ -330,13 +330,15 @@ def test_the_format_survives_a_round_trip():
     assert os.environ["ANIWORLD_NAMING_TEMPLATE"].endswith(".mkv")
 
 
-def test_a_quoted_template_stays_quoted(monkeypatch):
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_a_quoted_template_stays_quoted(monkeypatch, quote):
     monkeypatch.setenv(
-        "ANIWORLD_NAMING_TEMPLATE", '"{title}/{title} S{season}E{episode}.mkv"'
+        "ANIWORLD_NAMING_TEMPLATE",
+        f"{quote}{{title}}/{{title}} S{{season}}E{{episode}}.mkv{quote}",
     )
     update_settings({"output_format": "mp4"})
     template = os.environ["ANIWORLD_NAMING_TEMPLATE"]
-    assert template.startswith('"') and template.endswith('"')
+    assert template == f"{quote}{{title}}/{{title}} S{{season}}E{{episode}}.mp4{quote}"
     assert settings_store.output_format() == "mp4"
 
 
@@ -349,7 +351,7 @@ def test_a_template_without_an_extension_reads_as_mkv(monkeypatch):
 
 def test_a_dot_in_the_folder_does_not_confuse_the_format(monkeypatch):
     monkeypatch.setenv(
-        "ANIWORLD_NAMING_TEMPLATE", "{title} (2024)/Season 1/{title} S01E01.mp4"
+        "ANIWORLD_NAMING_TEMPLATE", "Shows.v1/Season 1/{title} S01E01.mp4"
     )
     assert settings_store.output_format() == "mp4"
 
@@ -637,12 +639,15 @@ def test_a_template_of_two_parts_has_no_season_folder(monkeypatch, tmp_path):
     )
 
 
-def test_a_template_of_one_part_is_a_file_in_the_root(monkeypatch, tmp_path):
+@pytest.mark.parametrize("quote", ["", '"', "'"])
+def test_a_template_of_one_part_is_a_file_in_the_root(monkeypatch, tmp_path, quote):
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
-    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
-    assert settings_store.preview_paths()["episode"] == str(
-        tmp_path / f"{PREVIEW_TITLE} S01E003.mkv"
-    )
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", f"{quote}{{title}}.mp4{quote}")
+    assert settings_store.output_format() == "mp4"
+    assert settings_store.preview_paths() == {
+        "episode": str(tmp_path / f"{PREVIEW_TITLE}.mp4"),
+        "movie": str(tmp_path / "Your Name (2016)" / "Your Name (2016).mp4"),
+    }
 
 
 def test_the_percent_style_placeholders_are_filled_in_too(monkeypatch, tmp_path):
