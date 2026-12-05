@@ -217,12 +217,12 @@ class AniworldSeason:
 
     def download(self):
         # One failed episode must not abandon the rest of the batch.
-        run_each(self.episodes, "download")
+        return run_each(self.episodes, "download")
 
     def watch(self):
         # One failed episode must not abandon the rest of the batch.
-        run_each(self.episodes, "watch")
+        return run_each(self.episodes, "watch")
 
     def syncplay(self):
         # One failed episode must not abandon the rest of the batch.
-        run_each(self.episodes, "syncplay")
+        return run_each(self.episodes, "syncplay")

@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlparse
 
 from ...config import SERIENSTREAM_SERIES_PATTERN, STO_HOST_PATTERN, logger
 from ..common import clean_title
+from ..common.batch import run_seasons
 from .http import response_text, sto_get
 
 
@@ -380,16 +381,10 @@ class SerienstreamSeries:
     # PUBLIC METHODS
     # -----------------------------
     def download(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.download()
+        return run_seasons(self.seasons, "download")
 
     def watch(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.watch()
+        return run_seasons(self.seasons, "watch")
 
     def syncplay(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.syncplay()
+        return run_seasons(self.seasons, "syncplay")

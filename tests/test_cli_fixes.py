@@ -2,6 +2,8 @@
 
 import importlib
 import sys
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -27,6 +29,37 @@ def test_search_eof_exits_cleanly(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", eof)
     assert entry.aniworld() == 1
     assert "unexpected error" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("source", ["--no-menu", "--episode-file"])
+def test_cli_batch_continues_after_url_and_action_failures(
+    monkeypatch, capsys, tmp_path, source
+):
+    urls = [f"https://example.test/episode-{number}" for number in (1, 2, 3)]
+    last_download = Mock()
+    build = Mock(
+        side_effect=[
+            ValueError("unavailable title"),
+            SimpleNamespace(download=Mock(side_effect=RuntimeError("no stream"))),
+            SimpleNamespace(download=last_download),
+        ]
+    )
+    if source == "--episode-file":
+        episode_file = tmp_path / "episodes.txt"
+        episode_file.write_text("\n".join(urls))
+        arguments = [str(episode_file)]
+    else:
+        arguments = urls
+    monkeypatch.setattr(sys, "argv", ["aniworld", source, *arguments])
+    monkeypatch.setattr(entry, "model_for_url", build)
+
+    assert entry.aniworld() == 1
+    assert build.call_args_list == [call(url) for url in urls]
+    last_download.assert_called_once_with()
+    summary = capsys.readouterr().out
+    assert "Downloaded 1 of 3" in summary
+    assert f"{urls[0]}: unavailable title" in summary
+    assert f"{urls[1]}: no stream" in summary
 
 
 @pytest.mark.parametrize("debug", ["--debug", "-d", "env", None])

@@ -6,6 +6,7 @@ from .arguments import parse_args
 from .config import ACTION_METHODS, VERSION
 from .logger import get_logger
 from .models.common import run_each
+from .models.common.batch import run_batch
 from .providers import normalize_url, resolve_provider
 
 logger = get_logger(__name__)
@@ -37,7 +38,9 @@ def validate_action(action: str):
 
 def run_action(obj, action: str):
     validate_action(action)
-    getattr(obj, action)()
+    result = getattr(obj, action)()
+    if isinstance(result, list) and result:
+        raise RuntimeError(f"{len(result)} episode(s) failed")
     if (
         action not in {"watch", "syncplay"}
         or os.getenv("ANIWORLD_KEEP_WATCHING") != "1"
@@ -125,27 +128,19 @@ def aniworld():
 
         action = (args.action or "download").lower()
 
-        # ===== no-menu path =====
-        if os.getenv("ANIWORLD_NO_MENU") == "1":
-            urls = args.url
-            logger.debug(urls)
-
-            if not urls:
+        no_menu = os.getenv("ANIWORLD_NO_MENU") == "1"
+        if no_menu:
+            logger.debug(args.url)
+            if not args.url:
                 raise ValueError("No URLs provided while using --no-menu")
-
-            for url in urls:
-                obj = model_for_url(url)
-                run_action(obj, action)
-
-            return 0
-
-        # ===== menu path =====
-        # If multiple URLs are provided (e.g., via --episode-file), process them directly
-        if args.episode_file and args.url:
-            for url in args.url:
-                obj = model_for_url(url)
-                run_action(obj, action)
-            return 0
+        if no_menu or (args.episode_file and args.url):
+            failures = run_batch(
+                args.url,
+                action,
+                lambda url: run_action(model_for_url(url), action),
+                str,
+            )
+            return int(bool(failures))
 
         from .search import search
 

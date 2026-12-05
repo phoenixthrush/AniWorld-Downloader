@@ -19,6 +19,56 @@ DARLING = "https://mangafire.to/title/zlwvm-darling-in-the-franxx"
 VELVET_KISS = "https://mangafire.to/title/z9w-velvet-kisss"
 
 
+def test_chapters_retry_after_failed_request(monkeypatch):
+    chapter = {
+        "id": 42,
+        "number": 1,
+        "name": "First chapter",
+        "language": "en",
+        "type": "official",
+        "createdAt": 0,
+    }
+    get = Mock(
+        side_effect=[
+            OSError("temporary failure"),
+            SimpleNamespace(json=lambda: {"items": [chapter]}),
+            SimpleNamespace(json=lambda: {"items": []}),
+        ]
+    )
+    monkeypatch.setattr(manga, "_get", get)
+    series = manga.MangaFireToSeries(VELVET_KISS)
+
+    with pytest.raises(OSError, match="temporary failure"):
+        _ = series.chapters
+
+    chapters = series.chapters
+    assert [item.chapter_id for item in chapters] == [42]
+    assert series.chapters is chapters
+    assert get.call_count == 3
+
+
+def test_pages_retry_after_failed_request(monkeypatch):
+    image = {"url": "https://example.invalid/page.jpg", "width": 720, "height": 1080}
+    get = Mock(
+        side_effect=[
+            OSError("temporary failure"),
+            SimpleNamespace(json=lambda: {"data": {"pages": [image]}}),
+        ]
+    )
+    monkeypatch.setattr(manga, "_get", get)
+    chapter = manga.MangaFireToChapter(
+        url=f"{VELVET_KISS}/chapter/1", chapter_id=42, chapter_number=1
+    )
+
+    with pytest.raises(OSError, match="temporary failure"):
+        _ = chapter.pages
+
+    pages = chapter.pages
+    assert [page.image_url for page in pages] == [image["url"]]
+    assert chapter.pages is pages
+    assert get.call_count == 2
+
+
 @cache
 def image_bytes(format="PNG"):
     output = BytesIO()

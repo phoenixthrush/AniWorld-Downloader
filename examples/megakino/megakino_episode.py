@@ -1,7 +1,7 @@
 from aniworld.models import MegaKinoEpisode
 
 test_url = "https://megakino8.com/films/205-deadpool.html"
-movie = MegaKinoEpisode(test_url)
+movie = MegaKinoEpisode(test_url, selected_provider="MegaKino")
 
 print("Title:", movie.title)
 print("Cleaned Title:", movie.title_cleaned)
@@ -33,6 +33,9 @@ print("Player Sources:", movie.player_sources)
 print("Default Player:", movie.default_player)
 print("Stream Label:", movie.stream_label)
 print("Available Hosts:", movie.available_hosts)
+print("Selected Provider:", movie.selected_provider)
+print("Provider URL:", movie.provider_url)
+print("Stream URL:", movie.stream_url)
 print("Recommended Entries:")
 for entry in movie.recommended_entries or []:
     print(entry)

@@ -1,6 +1,6 @@
 from aniworld.models import FilmPalastEpisode
 
-url = "https://filmpalast.to/stream/scream-7"
+url = "https://filmpalast.to/stream/affection"
 
 movie = FilmPalastEpisode(url)
 

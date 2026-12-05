@@ -10,6 +10,7 @@ from ...config import (
     normalize_aniworld_url,
 )
 from ..common import clean_title
+from ..common.batch import run_seasons
 from ..common.http import get_html
 from .markup import attributes, class_content, text
 from .season import AniworldSeason
@@ -368,16 +369,10 @@ class AniworldSeries:
     # -----------------------------
 
     def download(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.download()
+        return run_seasons(self.seasons, "download")
 
     def watch(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.watch()
+        return run_seasons(self.seasons, "watch")
 
     def syncplay(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.syncplay()
+        return run_seasons(self.seasons, "syncplay")

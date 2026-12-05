@@ -1069,7 +1069,33 @@ class _HLSManualUnsupported(Exception):
 _HLS_MEDIA_EXTS = (".ts", ".m4s", ".mp4", ".m4a", ".m4v", ".aac", ".mp3", ".mov")
 
 
-def _fetch_hls_segment(session, seg_url, headers, hosts, timeout=90):
+def _fetch_hls_byte_range(session, url, headers, timeout, byte_range):
+    start, end = byte_range
+    expected_size = end - start + 1
+    headers = {**headers, "Range": f"bytes={start}-{end}"}
+    error = f"Invalid HLS byte-range response for {start}-{end}"
+
+    with session.get(url, headers=headers, timeout=timeout, stream=True) as resp:
+        resp.raise_for_status()
+        content_range = resp.headers.get("Content-Range", "").lower()
+        if resp.status_code != 206 or not content_range.startswith(
+            f"bytes {start}-{end}/"
+        ):
+            raise ValueError(error)
+
+        data = bytearray()
+        for chunk in resp.iter_content(chunk_size=min(64 * 1024, expected_size + 1)):
+            if len(data) + len(chunk) > expected_size:
+                raise ValueError(error)
+            data.extend(chunk)
+        if len(data) != expected_size:
+            raise ValueError(error)
+        return data
+
+
+def _fetch_hls_segment(
+    session, seg_url, headers, hosts, timeout=90, *, byte_range=None
+):
     """Download one HLS segment, failing over across mirror hosts.
 
     Some hosters serve segments from a rotating pool of mirror hosts that all
@@ -1087,6 +1113,10 @@ def _fetch_hls_segment(session, seg_url, headers, hosts, timeout=90):
         for host in ordered:
             url = urlunparse(parsed._replace(netloc=host))
             try:
+                if byte_range is not None:
+                    return _fetch_hls_byte_range(
+                        session, url, headers, timeout, byte_range
+                    )
                 resp = session.get(url, headers=headers, timeout=timeout)
                 resp.raise_for_status()
                 return resp.content
@@ -1097,14 +1127,39 @@ def _fetch_hls_segment(session, seg_url, headers, hosts, timeout=90):
     raise last_exc
 
 
-def _hls_uris(playlist, base_url):
+def _manual_hls_segments(playlist, base_url):
     from urllib.parse import urljoin
 
-    return [
-        urljoin(base_url, line.strip())
-        for line in playlist.splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
+    from .hls import BYTE_RANGE_TAG
+
+    segments = []
+    pending = None
+    for line in playlist.splitlines():
+        line = line.strip()
+        if line.startswith(f"{BYTE_RANGE_TAG}:"):
+            match = re.fullmatch(r"([0-9]+)(?:@([0-9]+))?", line.split(":", 1)[1])
+            if pending is not None or not match or int(match[1]) == 0:
+                raise _HLSManualUnsupported("invalid byte range")
+            pending = match
+        elif line and not line.startswith("#"):
+            url = urljoin(base_url, line)
+            byte_range = None
+            if pending is not None:
+                if pending[2] is not None:
+                    start = int(pending[2])
+                else:
+                    previous_url, previous_range = (
+                        segments[-1] if segments else (None, None)
+                    )
+                    if previous_url != url or previous_range is None:
+                        raise _HLSManualUnsupported("byte range has no previous offset")
+                    start = previous_range[1] + 1
+                byte_range = (start, start + int(pending[1]) - 1)
+                pending = None
+            segments.append((url, byte_range))
+    if pending is not None:
+        raise _HLSManualUnsupported("byte range has no segment")
+    return segments
 
 
 def _download_hls_manual(
@@ -1119,8 +1174,7 @@ def _download_hls_manual(
     plain MPEG-TS) and concatenate them, then let FFmpeg remux the local file.
 
     Raises `_HLSManualUnsupported` for playlists this simple path shouldn't take
-    over (a master with no usable variant, AES-encrypted segments, or ordinary
-    `.ts` segments that FFmpeg already handles well).
+    over, such as encrypted or ordinary media segments.
     """
     session = niquests.Session()
     req_headers = {"Accept-Encoding": "identity"}
@@ -1175,7 +1229,7 @@ def _download_hls_manual(
     if "#EXT-X-MAP" in playlist:
         raise _HLSManualUnsupported("fMP4 playlist with an init segment")
 
-    segments = _hls_uris(playlist, m3u8_url)
+    segments = _manual_hls_segments(playlist, m3u8_url)
     if not segments:
         raise _HLSManualUnsupported("no segments")
 
@@ -1183,7 +1237,7 @@ def _download_hls_manual(
         path = url.split("?", 1)[0].lower()
         return path.endswith(_HLS_MEDIA_EXTS)
 
-    if all(_is_standard(url) for url in segments):
+    if all(_is_standard(url) for url, _ in segments):
         raise _HLSManualUnsupported("standard segments (leave to ffmpeg)")
 
     # Pool of interchangeable mirror hosts to fail a segment over to (see
@@ -1192,7 +1246,7 @@ def _download_hls_manual(
 
     seg_hosts = list(
         dict.fromkeys(
-            [urlparse(u).netloc for u in segments] + [urlparse(m3u8_url).netloc]
+            [urlparse(url).netloc for url, _ in segments] + [urlparse(m3u8_url).netloc]
         )
     )
 
@@ -1201,8 +1255,12 @@ def _download_hls_manual(
     logger.debug(f"[DOWNLOADING] {ep} via manual HLS ({total} segments)")
     try:
         with open(temp_ts, "wb") as out:
-            for index, seg_url in enumerate(segments, start=1):
-                out.write(_fetch_hls_segment(session, seg_url, req_headers, seg_hosts))
+            for index, (seg_url, byte_range) in enumerate(segments, start=1):
+                out.write(
+                    _fetch_hls_segment(
+                        session, seg_url, req_headers, seg_hosts, byte_range=byte_range
+                    )
+                )
                 if _force_cancel_requested():
                     raise DownloadCancelled("Download cancelled")
                 percent = round(index / total * 100, 1)

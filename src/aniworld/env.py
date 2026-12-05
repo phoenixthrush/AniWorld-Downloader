@@ -6,8 +6,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv
 
-# match lines like KEY=VALUE, ignoring comments and blank lines
-ENV_LINE_RE = re.compile(r"^([^#\n=]+?)=(.*)$")
+# Match dotenv assignments with or without the optional export prefix.
+ENV_LINE_RE = re.compile(r"^[ \t]*(?:export[ \t]+)?([^#\n=]+?)=(.*)$")
 ENV_TEMPLATE_PATH = Path(__file__).resolve().with_name(".env.example")
 CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
 
@@ -151,8 +151,9 @@ def persist_env_values(env_path: Path, updates: dict):
     for line in lines:
         m = ENV_LINE_RE.match(line)
         key = m.group(1).strip() if m else None
-        if key is not None and key in remaining:
-            out.append(f"{key}={remaining.pop(key)}")
+        if key in updates:
+            out.append(f"{key}={updates[key]}")
+            remaining.pop(key, None)
         else:
             out.append(line)
 

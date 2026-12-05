@@ -327,29 +327,28 @@ class SerienstreamEpisode:
                 self.__html = self.__provider_data = self.__redirect_url = None
                 resp = self._fetch_player_redirect()
             url = str(resp.url or "")
-            if is_sto_host(url) and is_player_bridge(resp.text):
+            if is_sto_host(url):
                 audio, _ = self._normalize_language(self.selected_language)
-                url = wait_for_player(
-                    sto_rewrite(self.url),
-                    self.selected_provider,
-                    f"{audio.value} Dub",
-                    "1" if audio is Audio.GERMAN else "2",
-                )
-            elif is_sto_host(url):
-                # Still on serienstream.to — modal was shown, need browser
-                _lang_map = {Audio.GERMAN: "Deutsch", Audio.ENGLISH: "Englisch"}
-                lang = self.selected_language
-                audio = lang[0] if isinstance(lang, tuple) else lang
-                language_label = _lang_map.get(audio, "Deutsch")
-
-                result = solve_sto_modal(
-                    self.url,
-                    self.selected_provider,
-                    language_label,
-                    redirect_url=self.redirect_url,
-                )
-                if result:
-                    url = result
+                audio_name = getattr(audio, "value", audio)
+                if is_player_bridge(resp.text):
+                    url = wait_for_player(
+                        sto_rewrite(self.url),
+                        self.selected_provider,
+                        f"{audio_name} Dub",
+                        "1" if audio_name == Audio.GERMAN.value else "2",
+                    )
+                else:
+                    language_label = (
+                        "Englisch" if audio_name == Audio.ENGLISH.value else "Deutsch"
+                    )
+                    result = solve_sto_modal(
+                        self.url,
+                        self.selected_provider,
+                        language_label,
+                        redirect_url=self.redirect_url,
+                    )
+                    if result:
+                        url = result
 
             parsed_provider = urlparse(url.strip())
             if (

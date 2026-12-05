@@ -6,8 +6,12 @@ Web UI worker already survived a bad episode; the CLI did not, and the two
 disagreed about what one failure meant.
 """
 
+import sys
+
 import pytest
 
+from aniworld import entry
+from aniworld.models import AniworldEpisode, AniworldSeason, AniworldSeries
 from aniworld.models.common.batch import _label, run_each
 
 
@@ -206,9 +210,42 @@ def test_series_delegates_to_season_so_one_failure_does_not_abort_the_batch(
     monkeypatch.setattr(series_cls, "seasons", property(lambda self: [fake_season]))
 
     series = series_cls(url)
-    series.download()  # must not raise
+    failures = series.download()
 
     assert all(e.ran for e in episodes), "every episode must still be attempted"
+    assert failures == [("S01E02", episodes[1]._fail)]
+
+
+@pytest.mark.parametrize("series_url", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+def test_cli_reports_nested_episode_failures_and_continues(
+    monkeypatch, capsys, series_url, fails
+):
+    base = "https://aniworld.to/anime/stream/example"
+    season_url = f"{base}/staffel-1"
+    following_url = f"{base}/staffel-2/episode-1"
+    episodes = [
+        FakeEpisode(1, fail=ValueError("no stream found") if fails else None),
+        FakeEpisode(2),
+    ]
+    monkeypatch.setattr(AniworldSeason, "episodes", property(lambda _: episodes))
+    monkeypatch.setattr(
+        AniworldSeries, "seasons", property(lambda _: [AniworldSeason(season_url)])
+    )
+    following = []
+    monkeypatch.setattr(
+        AniworldEpisode, "download", lambda self: following.append(self.url)
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["aniworld", "--no-menu", base if series_url else season_url, following_url],
+    )
+
+    assert entry.aniworld() == int(fails)
+    assert all(episode.ran for episode in episodes)
+    assert following == [following_url]
+    assert ("1 episode(s) failed" in capsys.readouterr().out) is fails
 
 
 def test_no_series_still_loops_season_episodes_unguarded():

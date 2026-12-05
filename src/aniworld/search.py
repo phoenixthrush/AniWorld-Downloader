@@ -3,6 +3,8 @@ import json
 import os
 import random
 import re
+import time
+from functools import wraps
 from html.parser import HTMLParser
 from urllib.parse import quote, quote_plus, unquote, urljoin
 
@@ -47,9 +49,24 @@ MAX_PAGES = 15
 # A genre page lists 30 animes.
 GENRE_PAGE_SIZE = 30
 
-_homepage_cache = None
-_megakino_homepage_cache = None
-_series_html_content = None
+_HOMEPAGE_CACHE_TTL = 60
+_homepage_cache = {}
+
+
+def _cache_homepage(fetch):
+    """Share a recent response between shelves that read the same page."""
+
+    @wraps(fetch)
+    def cached():
+        entry = _homepage_cache.get(fetch)
+        if entry and time.monotonic() - entry[0] < _HOMEPAGE_CACHE_TTL:
+            return entry[1]
+        html = fetch()
+        if html is not None:
+            _homepage_cache[fetch] = (time.monotonic(), html)
+        return html
+
+    return cached
 
 
 def random_anime():
@@ -323,13 +340,9 @@ def _extract_megakino_cards(section_html, base_url):
     return results
 
 
+@_cache_homepage
 def _fetch_megakino_homepage():
-    """Fetch the MegaKino homepage HTML, using a simple module-level cache."""
-
-    global _megakino_homepage_cache
-    if _megakino_homepage_cache is not None:
-        return _megakino_homepage_cache
-
+    """Fetch the MegaKino homepage HTML."""
     try:
         from .models.megakino.series import get_megakino_domain
 
@@ -346,8 +359,7 @@ def _fetch_megakino_homepage():
         session.get(token_url, timeout=15, headers=headers)
         response = session.get(base_url, timeout=15, headers=headers)
         response.raise_for_status()
-        _megakino_homepage_cache = response.text
-        return _megakino_homepage_cache
+        return response.text
     except Exception as e:
         logger.error(f"Failed to fetch MegaKino homepage: {e}")
         return None
@@ -468,17 +480,13 @@ def fetch_new_episodes():
         return None
 
 
+@_cache_homepage
 def _fetch_homepage():
-    """Fetch the homepage HTML, using a simple module-level cache."""
-    global _homepage_cache
-    if _homepage_cache is not None:
-        return _homepage_cache
-
+    """Fetch the AniWorld homepage HTML."""
     try:
         response = GLOBAL_SESSION.get(HOME_URL)
         response.raise_for_status()
-        _homepage_cache = response.text
-        return _homepage_cache
+        return response.text
     except Exception as e:
         logger.error(f"Failed to fetch homepage: {e}")
         return None
@@ -617,21 +625,15 @@ def fetch_popular_animes():
     return _extract_aniworld_shelf(html, "v2-trending-title")
 
 
+@_cache_homepage
 def _fetch_series_homepage():
-    """Fetch the serienstream.to popular series page, using a simple module-level cache."""
-    global _series_html_content
-    if _series_html_content is not None:
-        return _series_html_content
-
+    """Fetch the SerienStream popular series page."""
     try:
         from .models.s_to.http import response_text, sto_get
 
         response = sto_get("https://serienstream.to/beliebte-serien")
         response.raise_for_status()
-        _series_html_content = response_text(
-            response, "https://serienstream.to/beliebte-serien"
-        )
-        return _series_html_content
+        return response_text(response, "https://serienstream.to/beliebte-serien")
     except Exception as e:
         logger.error(f"Failed to fetch serienstream.to popular series page: {e}")
         return None

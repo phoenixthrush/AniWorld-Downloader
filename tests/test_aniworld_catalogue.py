@@ -286,6 +286,29 @@ def test_current_catalogue_cards_keep_legacy_links(monkeypatch):
     ]
 
 
+def test_homepage_shelves_refresh_after_cache_expiry(monkeypatch):
+    def page(title):
+        return _response(
+            '<section aria-labelledby="v2-new-title">'
+            '<a href="/anime/example" class="v2-poster">'
+            f'<img src="/media/example.jpg" alt="{title}"></a></section>'
+        )
+
+    get = Mock(side_effect=[OSError("unavailable"), page("First"), page("Updated")])
+    clock = Mock(return_value=1000)
+    monkeypatch.setattr(GLOBAL_SESSION, "get", get)
+    monkeypatch.setattr(search, "_homepage_cache", {})
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=clock))
+
+    assert search.fetch_new_animes() is None
+    assert search.fetch_new_animes()[0]["title"] == "First"
+    assert search.fetch_new_animes()[0]["title"] == "First"
+    assert get.call_count == 2
+    clock.return_value += search._HOMEPAGE_CACHE_TTL + 1
+    assert search.fetch_new_animes()[0]["title"] == "Updated"
+    assert get.call_count == 3
+
+
 def test_current_latest_feed_merges_duplicate_language_rows(monkeypatch):
     row = """
         <tr>

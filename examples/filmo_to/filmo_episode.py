@@ -1,9 +1,9 @@
 from aniworld.models import FilmoEpisode
 
 # from aniworld.search import query_filmo
-# search_results = query_filmo("resident evil")
+# search_results = query_filmo("inception")
 # url = search_results[0]["url"]
-url = "https://filmo.to/movies/resident-evil"
+url = "https://filmo.to/movies/inception"
 
 movie = FilmoEpisode(url)
 

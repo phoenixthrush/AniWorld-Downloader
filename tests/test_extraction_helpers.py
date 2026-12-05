@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from aniworld.config import Audio, Subtitles
 from aniworld.extractors import provider_functions
 from aniworld.extractors.common import (
     decode_base64url,
@@ -28,6 +29,34 @@ from aniworld.models import (
 )
 from aniworld.models.common.extraction import resolve_stream_url
 from aniworld.models.hentaihaven import HentaiHavenEpisode
+
+
+@pytest.mark.parametrize(
+    ("model", "url"),
+    [
+        (KinoxEpisode, "https://kinox.to/Stream/Example.html"),
+        (BurningSeriesEpisode, "https://bs.to/serie/example/1/1-example/de"),
+    ],
+)
+def test_dubbed_provider_links_keep_language_and_case_fallbacks(
+    monkeypatch, model, url
+):
+    providers = {
+        (Audio.GERMAN, Subtitles.NONE): {"VOE": "/german"},
+        (Audio.ENGLISH, Subtitles.NONE): {"VOE": "/english"},
+    }
+    monkeypatch.setattr(model, "provider_data", property(lambda _: providers))
+    episode = model(url, selected_language="German Dub", selected_provider="VOE")
+
+    assert episode.available_providers() == ("VOE",)
+    assert episode.redirect_url == "/german"
+    assert episode.provider_link(provider="voe") == "/german"
+    assert episode.provider_link(provider="unknown") is None
+
+    episode.selected_language = "English Dub"
+    assert episode.redirect_url == "/english"
+    del providers[Audio.ENGLISH, Subtitles.NONE]
+    assert episode.provider_link() == "/german"
 
 
 @pytest.mark.parametrize(

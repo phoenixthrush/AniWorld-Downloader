@@ -37,24 +37,39 @@ def run_each(episodes, action):
     Returns the list of (label, error) that failed, so the caller can decide
     what to do with an incomplete run.
     """
-    episodes = list(episodes)
+    return run_batch(
+        episodes, action, lambda episode: getattr(episode, action)(), _label
+    )
+
+
+def run_seasons(seasons, action):
+    """Run each season's own batch and collect the reported episode failures."""
+    failures = []
+    for season in seasons:
+        failures.extend(getattr(season, action)() or [])
+    return failures
+
+
+def run_batch(items, action, run, label):
+    """Run each item independently and report failures after the batch."""
+    items = list(items)
     failures = []
 
-    for episode in episodes:
+    for item in items:
         try:
-            getattr(episode, action)()
+            run(item)
         except Exception as exc:
             # KeyboardInterrupt is not an Exception, so Ctrl+C still gets out
             # of here untouched and stops the whole run.
-            label = _label(episode)
+            name = label(item)
             # Logged as it happens, then listed again in the summary. The
             # traceback is debug only, or a season with three dead links buries
             # the summary under three of them.
-            logger.error("%s failed: %s", label, exc)
-            logger.debug("%s traceback", label, exc_info=True)
-            failures.append((label, exc))
+            logger.error("%s failed: %s", name, exc)
+            logger.debug("%s traceback", name, exc_info=True)
+            failures.append((name, exc))
 
-    report(len(episodes), failures, action)
+    report(len(items), failures, action)
     return failures
 
 

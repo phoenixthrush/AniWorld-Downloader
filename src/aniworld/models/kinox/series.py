@@ -20,11 +20,16 @@ try:
         build_provider_attempt_order,
     )
     from ..common import check_downloaded, movie_folder_enabled, run_each
+    from ..common.batch import run_seasons
     from ..common.common import clean_title
     from ..common.common import download as episode_download
     from ..common.common import syncplay as episode_syncplay
     from ..common.common import watch as episode_watch
-    from ..common.extraction import resolve_stream_url
+    from ..common.extraction import (
+        available_dubbed_providers,
+        dubbed_provider_link,
+        resolve_stream_url,
+    )
     from ..common.http import get_html, get_session
     from ..common.naming import naming_extension
     from ..common.paths import resolve_download_path
@@ -40,11 +45,16 @@ except ImportError:
         movie_folder_enabled,
         run_each,
     )
+    from aniworld.models.common.batch import run_seasons
     from aniworld.models.common.common import clean_title
     from aniworld.models.common.common import download as episode_download
     from aniworld.models.common.common import syncplay as episode_syncplay
     from aniworld.models.common.common import watch as episode_watch
-    from aniworld.models.common.extraction import resolve_stream_url
+    from aniworld.models.common.extraction import (
+        available_dubbed_providers,
+        dubbed_provider_link,
+        resolve_stream_url,
+    )
     from aniworld.models.common.http import get_html, get_session
     from aniworld.models.common.naming import naming_extension
     from aniworld.models.common.paths import resolve_download_path
@@ -280,6 +290,7 @@ class KinoxEpisode(_KinoxLanguageMixin):
     def selected_path(self, value):
         self.__selected_path_param = value
         self.__selected_path = None
+        self.__is_downloaded = None
         self.__base_folder = self.__folder_path = self.__episode_path = None
 
     @property
@@ -350,21 +361,8 @@ class KinoxEpisode(_KinoxLanguageMixin):
         audio = Audio.ENGLISH if language == "English Dub" else Audio.GERMAN
         return {(audio, Subtitles.NONE): providers}
 
-    def _provider_bucket(self):
-        data = self.provider_data or {}
-        audio = (
-            Audio.ENGLISH if self.selected_language == "English Dub" else Audio.GERMAN
-        )
-        return data.get((audio, Subtitles.NONE)) or next(iter(data.values()), {})
-
-    def provider_link(self, language=None, provider=None):
-        if provider is None:
-            provider = self.selected_provider
-        bucket = self._provider_bucket()
-        return bucket.get(provider) or bucket.get(str(provider).upper())
-
-    def available_providers(self, language=None):
-        return tuple(self._provider_bucket().keys())
+    provider_link = dubbed_provider_link
+    available_providers = available_dubbed_providers
 
     def provider_attempt_order(self):
         return build_provider_attempt_order(
@@ -524,15 +522,15 @@ class KinoxSeason(_KinoxLanguageMixin):
 
     def download(self):
         # One failed episode must not abandon the rest of the batch.
-        run_each(self.episodes, "download")
+        return run_each(self.episodes, "download")
 
     def watch(self):
         # One failed episode must not abandon the rest of the batch.
-        run_each(self.episodes, "watch")
+        return run_each(self.episodes, "watch")
 
     def syncplay(self):
         # One failed episode must not abandon the rest of the batch.
-        run_each(self.episodes, "syncplay")
+        return run_each(self.episodes, "syncplay")
 
 
 class KinoxSeries:
@@ -691,5 +689,4 @@ class KinoxSeries:
         return self.__seasons
 
     def download(self):
-        for season in self.seasons:
-            season.download()
+        return run_seasons(self.seasons, "download")

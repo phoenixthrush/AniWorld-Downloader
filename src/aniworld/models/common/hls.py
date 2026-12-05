@@ -36,6 +36,7 @@ DEFAULT_CONCURRENCY = 8
 MAX_CONCURRENCY = 32
 SEGMENT_RETRIES = 3
 SEGMENT_TIMEOUT = 30
+BYTE_RANGE_TAG = "#EXT-X-BYTERANGE"
 
 # Audio rendition LANGUAGE values seen in the wild, keyed by ffmpeg lang code
 _LANG_PREFIXES = {
@@ -265,7 +266,7 @@ def _parse_media_playlist(text, base_url):
             except ValueError:
                 sequence = 0
 
-        elif line.startswith("#EXT-X-BYTERANGE"):
+        elif line.startswith(BYTE_RANGE_TAG):
             raise HLSUnsupported("byte-range segments")
 
         elif line.startswith("#EXT-X-MAP:"):

@@ -191,6 +191,7 @@ class HanimeTVEpisode:
     @selected_path.setter
     def selected_path(self, value):
         self.__selected_path_param = value
+        self.__is_downloaded = None
         self.__base_folder = None
         self.__folder_path = None
         self.__episode_path = None

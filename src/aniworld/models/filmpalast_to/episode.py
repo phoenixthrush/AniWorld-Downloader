@@ -252,6 +252,7 @@ class FilmPalastEpisode:
     def selected_path(self, value):
         self.__selected_path_param = value
         self.__selected_path = None
+        self.__is_downloaded = None
         self.__base_folder = None
         self.__folder_path = None
         self.__episode_path = None
@@ -408,10 +409,19 @@ class FilmPalastEpisode:
             self.__runtime_min = int(re.sub(r"[^0-9]", "", match.group(1)))
 
     def __extract_genres(self):
-        self.__genres = re.findall(
-            rf'href="(?:https?://{FILMPALAST_HOST_PATTERN}/|/)?search/genre/[^"\s]+"[^>]*>(.*?)</a>',
+        row = re.search(
+            r"<li\b[^>]*>\s*<p\b[^>]*>\s*Kategorien,\s*Genre\s*</p>(.*?)</li>",
             self._html,
+            re.DOTALL | re.IGNORECASE,
         )
+        self.__genres = []
+        if row:
+            links = re.findall(
+                rf'href="(?:https?://{FILMPALAST_HOST_PATTERN}/|/)?search/genre/[^"\s]+"[^>]*>(.*?)</a>',
+                row[1],
+                re.DOTALL,
+            )
+            self.__genres = [unescape(genre).strip() for genre in links]
 
     def __extract_description(self):
         match = re.search(
@@ -426,9 +436,11 @@ class FilmPalastEpisode:
             self.__image_url = match.group(1)
 
     def __extract_director(self):
-        match = re.search(r'href="/search/director/.*?">(.*?)</a>', self._html)
+        match = re.search(
+            r'href="/search/director/[^"]+"[^>]*>(.*?)</a>', self._html, re.DOTALL
+        )
         if match:
-            self.__director = match.group(1).strip()
+            self.__director = unescape(match[1]).strip()
 
     def __extract_actors(self):
         actors = re.findall(r'href="/search/title/.*?>(.*?)</a>', self._html)

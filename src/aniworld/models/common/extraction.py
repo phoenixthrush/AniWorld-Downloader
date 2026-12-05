@@ -2,6 +2,8 @@
 
 from html.parser import HTMLParser
 
+from ...config import Audio, Subtitles
+
 
 class _PlayerButtonParser(HTMLParser):
     def __init__(self):
@@ -34,6 +36,26 @@ def require_provider_link(episode):
             f"episode: {episode.url}"
         )
     return link
+
+
+def _dubbed_provider_bucket(episode):
+    data = episode.provider_data or {}
+    audio = (
+        Audio.ENGLISH if episode.selected_language == "English Dub" else Audio.GERMAN
+    )
+    return data.get((audio, Subtitles.NONE)) or next(iter(data.values()), {})
+
+
+def dubbed_provider_link(episode, language=None, provider=None):
+    """Look up a hoster in a model that loads providers for its selected dub."""
+    if provider is None:
+        provider = episode.selected_provider
+    bucket = _dubbed_provider_bucket(episode)
+    return bucket.get(provider) or bucket.get(str(provider).upper())
+
+
+def available_dubbed_providers(episode, language=None):
+    return tuple(_dubbed_provider_bucket(episode))
 
 
 def resolve_stream_url(episode):

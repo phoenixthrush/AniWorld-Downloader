@@ -125,6 +125,31 @@ def test_explicit_new_format_wins_during_migration(tmp_path, monkeypatch):
     assert dotenv_values(env) == {"ANIWORLD_MANGAFIRE_FORMAT": "jpg"}
 
 
+def test_exported_dotenv_assignments_survive_startup(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text(" \texport\tANIWORLD_LANGUAGE='English Dub' # preferred\n")
+    monkeypatch.delenv("ANIWORLD_LANGUAGE", raising=False)
+
+    merge_env(SOURCE / ".env.example", env)
+
+    assert dotenv_values(env)["ANIWORLD_LANGUAGE"] == "English Dub"
+    assert os.environ["ANIWORLD_LANGUAGE"] == "English Dub"
+
+
+def test_settings_update_replaces_exported_assignments(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "ANIWORLD_LANGUAGE=German Dub\n"
+        "export ANIWORLD_LANGUAGE=English Dub\n"
+        "export ANIWORLD_PROVIDER=VOE\n"
+    )
+
+    persist_env_values(env, {"ANIWORLD_LANGUAGE": "German Sub"})
+
+    assert dotenv_values(env)["ANIWORLD_LANGUAGE"] == "German Sub"
+    assert "export ANIWORLD_PROVIDER=VOE\n" in env.read_text()
+
+
 @pytest.mark.parametrize("rewrite", ["startup", "settings"])
 def test_rewriting_a_legacy_locale_env_preserves_the_values(
     tmp_path, monkeypatch, rewrite

@@ -158,9 +158,15 @@ def test_changing_selected_root_updates_complete_video_path(
     relative = old_path.relative_to(home / "First")
     assert old_path.suffix == f".{extension}"
     assert not any(part.startswith(('"', "'")) for part in relative.parts)
+    old_path.parent.mkdir(parents=True, exist_ok=True)
+    old_path.touch()
+    monkeypatch.setattr("ffmpeg.probe", lambda _: {"streams": []})
+    assert episode.is_downloaded["exists"] is True
+
     episode.selected_path = "Second"
     assert episode._episode_path == home / "Second" / relative
     assert episode._episode_path != old_path
+    assert episode.is_downloaded["exists"] is False
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,8 @@ import pytest
 from niquests import Response
 
 from aniworld.config import GLOBAL_SESSION, STO_DOMAINS, STO_IP
+from aniworld.config import Audio as SharedAudio
+from aniworld.config import Subtitles as SharedSubtitles
 from aniworld.models.common import http as common_http
 from aniworld.models.s_to import episode as sto_episode
 from aniworld.models.s_to import http
@@ -61,14 +63,25 @@ def test_empty_response_falls_back_to_next_domain():
     assert http.sto_host() == STO_DOMAINS[1]
 
 
-def test_browser_redirect_on_another_site_mirror_uses_episode_page(monkeypatch):
+@pytest.mark.parametrize(
+    ("language", "label", "dub", "track"),
+    [
+        ("German Dub", "Deutsch", "German Dub", "1"),
+        ("English Dub", "Englisch", "English Dub", "2"),
+        ((SharedAudio.GERMAN, SharedSubtitles.NONE), "Deutsch", "German Dub", "1"),
+        ((SharedAudio.ENGLISH, SharedSubtitles.NONE), "Englisch", "English Dub", "2"),
+    ],
+)
+def test_browser_redirect_on_another_site_mirror_uses_episode_page(
+    monkeypatch, language, label, dub, track
+):
     url = f"https://{STO_DOMAINS[0]}/serie/from/staffel-1/episode-1"
     episode = sto_episode.SerienstreamEpisode(
-        url, selected_language="English Dub", selected_provider="VOE"
+        url, selected_language=language, selected_provider="VOE"
     )
     episode._SerienstreamEpisode__html = (
         '<button data-play-url="/r?t=placeholder" '
-        'data-provider-name="VOE" data-language-label="Englisch"></button>'
+        f'data-provider-name="VOE" data-language-label="{label}"></button>'
     )
 
     def bridge(url, **kwargs):
@@ -91,10 +104,41 @@ def test_browser_redirect_on_another_site_mirror_uses_episode_page(monkeypatch):
         (
             f"https://{STO_DOMAINS[1]}/serie/from/staffel-1/episode-1",
             "VOE",
-            "English Dub",
-            "2",
+            dub,
+            track,
         )
     ]
+
+
+@pytest.mark.parametrize(
+    ("language", "label"),
+    [
+        ("German Dub", "Deutsch"),
+        ("English Dub", "Englisch"),
+        ((SharedAudio.ENGLISH, SharedSubtitles.NONE), "Englisch"),
+    ],
+)
+def test_modal_fallback_receives_selected_dub(monkeypatch, language, label):
+    base = f"https://{STO_DOMAINS[0]}"
+    url = f"{base}/serie/from/staffel-1/episode-1"
+    redirect = f"{base}/r?t=placeholder"
+    episode = sto_episode.SerienstreamEpisode(
+        url, selected_language=language, selected_provider="VOE"
+    )
+    episode._SerienstreamEpisode__html = (
+        '<button data-play-url="/r?t=placeholder" '
+        f'data-provider-name="VOE" data-language-label="{label}"></button>'
+    )
+    monkeypatch.setattr(
+        sto_episode,
+        "sto_get",
+        Mock(return_value=SimpleNamespace(url=redirect, text="")),
+    )
+    modal = Mock(return_value="https://voe.sx/e/sample")
+    monkeypatch.setattr(captcha, "solve_sto_modal", modal)
+
+    assert episode.provider_url == "https://voe.sx/e/sample"
+    modal.assert_called_once_with(url, "VOE", label, redirect_url=redirect)
 
 
 def test_provider_links_use_attributes_from_the_same_button(monkeypatch):

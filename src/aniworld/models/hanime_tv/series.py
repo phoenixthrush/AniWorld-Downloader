@@ -5,6 +5,7 @@ from html import unescape
 from ...config import HANIME_TV_SERIES_PATTERN, logger
 from ...extractors.provider.hanime_tv import fetch_hanime_api_data
 from ..common import clean_title
+from ..common.batch import run_seasons
 
 
 class HanimeTVSeries:
@@ -528,16 +529,10 @@ class HanimeTVSeries:
     # -----------------------------
 
     def download(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.download()
+        return run_seasons(self.seasons, "download")
 
     def watch(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.watch()
+        return run_seasons(self.seasons, "watch")
 
     def syncplay(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.syncplay()
+        return run_seasons(self.seasons, "syncplay")

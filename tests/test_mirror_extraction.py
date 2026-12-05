@@ -100,11 +100,24 @@ def test_burningseries_mirror_links(monkeypatch, base):
 def test_filmpalast_genre_links(base):
     movie = FilmPalastEpisode("https://filmpalast.to/stream/example")
     movie._FilmPalastEpisode__html = (
-        f'<a href="{base}search/genre/action" class="genre">Action</a>'
-        f'<a href="{base}search/genre/drama">Drama</a>'
+        '<nav><a href="/search/genre/Englisch">Englisch</a></nav>'
+        "<li><p>Kategorien, Genre</p><span>"
+        f'<a href="{base}search/genre/action" class="rb">Action</a>'
+        f'<a href="{base}search/genre/drama">\n Drama\n </a>'
         '<a href="https://unrelated.example/search/genre/horror">Horror</a>'
+        "</span></li>"
+        '<aside><a href="/search/genre/Western">Western</a></aside>'
     )
     assert movie.genres == ["Action", "Drama"]
+
+
+def test_filmpalast_reads_multiline_director():
+    movie = FilmPalastEpisode("https://filmpalast.to/stream/example")
+    movie._FilmPalastEpisode__html = (
+        '<li><p>Regie</p><span><a class="rb" href="/search/director/BT Meza">'
+        "\n BT Meza &amp; Company\n </a></span></li>"
+    )
+    assert movie.director == "BT Meza & Company"
 
 
 def test_burningseries_rejects_unrelated_absolute_links(monkeypatch):

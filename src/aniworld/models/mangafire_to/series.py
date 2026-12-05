@@ -375,18 +375,18 @@ class MangaFireToChapter:
     def pages(self) -> list:
         """Return chapter page objects."""
         if self.__pages is None:
-            self.__pages = []
-
-            for index, page in enumerate(self.chapter_data.get("pages", []), start=1):
-                self.__pages.append(
-                    MangaFireToPage(
-                        chapter=self,
-                        page_number=index,
-                        image_url=page["url"],
-                        width=page.get("width", 0),
-                        height=page.get("height", 0),
-                    )
+            self.__pages = [
+                MangaFireToPage(
+                    chapter=self,
+                    page_number=index,
+                    image_url=page["url"],
+                    width=page.get("width", 0),
+                    height=page.get("height", 0),
                 )
+                for index, page in enumerate(
+                    self.chapter_data.get("pages", []), start=1
+                )
+            ]
 
         return self.__pages
 
@@ -788,22 +788,19 @@ class MangaFireToSeries:
     def chapters(self) -> list:
         """Return all chapter objects."""
         if self.__chapters is None:
-            self.__chapters = []
-
-            for item in self.chapters_data.get("items", []):
-                chapter_url = CHAPTER_URL.format(self.hid, item["number"])
-                self.__chapters.append(
-                    MangaFireToChapter(
-                        url=chapter_url,
-                        series=self,
-                        chapter_id=item["id"],
-                        chapter_number=item["number"],
-                        chapter_name=item["name"],
-                        chapter_language=item["language"],
-                        chapter_type=item["type"],
-                        created_at=item["createdAt"],
-                    )
+            self.__chapters = [
+                MangaFireToChapter(
+                    url=CHAPTER_URL.format(self.hid, item["number"]),
+                    series=self,
+                    chapter_id=item["id"],
+                    chapter_number=item["number"],
+                    chapter_name=item["name"],
+                    chapter_language=item["language"],
+                    chapter_type=item["type"],
+                    created_at=item["createdAt"],
                 )
+                for item in self.chapters_data.get("items", [])
+            ]
 
         return self.__chapters
 
