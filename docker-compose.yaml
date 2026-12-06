@@ -56,6 +56,7 @@ services:
     #   ANIWORLD_PROVIDER: "VOE"
     #   ANIWORLD_PROVIDER_FALLBACK_ORDER: "VOE,Vidmoly,Vidoza,Doodstream"
     #   ANIWORLD_HLS_CONCURRENCY: "8"
+    #   ANIWORLD_SMOOTH_BANDWIDTH: "0"  # "1" shows the 10-second average speed
 
     #   # Output files
     #   ANIWORLD_NAMING_TEMPLATE: "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"
