@@ -690,6 +690,7 @@ def test_web_id_only_title_returns_metadata(client, volume_api):
 
     assert response.status_code == 200
     assert response.json["title"] == "DARLING in the FRANXX"
+    assert response.json["imdb"] is None
 
 
 @pytest.mark.parametrize("series_url", [DARLING, "https://mangafire.to/title/zlwvm"])

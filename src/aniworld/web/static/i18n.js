@@ -397,7 +397,7 @@
       "settings.api_what": "Funktion",
       "settings.api_ping": "Schlüssel prüfen und Zugriffsstufe anzeigen",
       "settings.api_search": "Auf einer Seite suchen, Body: keyword, site",
-      "settings.api_series": "Titel, Poster, Beschreibung und Genres",
+      "settings.api_series": "Titel, Poster, Beschreibung, Genres, Erscheinungsjahr und IMDb-ID",
       "settings.api_seasons": "Staffeln; MangaFire-Kapitel oder -Bände je nach mangafire_format",
       "settings.api_episodes": "Episoden einer Staffel, mit Sprachen",
       "settings.api_providers": "Verfügbare Hoster je Sprache",

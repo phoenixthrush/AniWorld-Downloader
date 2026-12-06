@@ -72,6 +72,25 @@ def test_current_series_metadata_and_seasons(monkeypatch):
     assert series.season_count == 2
 
 
+@pytest.mark.parametrize("imdb", ["tt1234567", None])
+def test_series_api_returns_imdb_id_or_null(client, monkeypatch, imdb):
+    imdb_link = f'<a href="https://www.imdb.com/title/{imdb}/">IMDb</a>' if imdb else ""
+    monkeypatch.setattr(
+        GLOBAL_SESSION,
+        "get",
+        lambda url, **kwargs: _response(
+            '<h1 class="series-hero__title">Example</h1>'
+            f'<p class="series-hero__meta">{imdb_link}</p>'
+        ),
+    )
+
+    response = client.get("/api/series", query_string={"url": LEGACY})
+
+    assert response.status_code == 200
+    assert response.json["title"] == "Example"
+    assert response.json["imdb"] == imdb
+
+
 @pytest.mark.parametrize("series_url", [SERIES, LEGACY])
 def test_current_movie_row_preserves_the_download_identity(monkeypatch, series_url):
     monkeypatch.setattr(
