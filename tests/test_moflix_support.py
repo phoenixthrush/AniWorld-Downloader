@@ -391,25 +391,34 @@ def test_invalid_browse_data_is_not_an_empty_success(monkeypatch, data):
         fetch_moflix_movies()
 
 
-def test_vidara_uses_its_stream_api(monkeypatch):
+@pytest.mark.parametrize("domain", ["vidara.to", "vidara.so", "vidaraa.cc"])
+def test_vidara_uses_its_stream_api(monkeypatch, domain):
+    origin = f"https://{domain}"
+    embed_url = f"{origin}/e/sample123"
+
     class Session:
         def get(self, url, **kwargs):
-            assert url == "https://vidara.to/e/sample123"
+            assert url == embed_url
             return _response(text="<html></html>")
 
         def post(self, url, *, json, headers, **kwargs):
-            assert url == "https://vidara.to/api/stream"
+            assert url == f"{origin}/api/stream"
             assert json == {"filecode": "sample123", "device": "web"}
-            assert headers["Referer"] == "https://vidara.to/e/sample123"
+            assert headers == {"Origin": origin, "Referer": embed_url}
             return _response(
                 payload={"streaming_url": "https://cdn.example/master.m3u8"}
             )
 
     monkeypatch.setattr(vidara.requests, "Session", lambda **kwargs: Session())
     assert (
-        vidara.get_direct_link_from_vidara("https://vidara.to/e/sample123")
+        vidara.get_direct_link_from_vidara(embed_url)
         == "https://cdn.example/master.m3u8"
     )
+
+
+def test_vidara_rejects_untrusted_embed_domain():
+    with pytest.raises(ValueError, match="Invalid Vidara embed URL"):
+        vidara.get_direct_link_from_vidara("https://vidaraa.cc.example/e/sample123")
 
 
 @pytest.mark.parametrize("provider", ["Gupload", "MoflixClick", "Vidara"])

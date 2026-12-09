@@ -120,6 +120,25 @@ def test_filmpalast_reads_multiline_director():
     assert movie.director == "BT Meza & Company"
 
 
+@pytest.mark.parametrize(
+    "preferred, expected_order",
+    [(None, ("VOE", "Vidara")), ("Vidara", ("Vidara", "VOE"))],
+)
+def test_filmpalast_discovers_vidara(preferred, expected_order):
+    movie = FilmPalastEpisode(
+        "https://filmpalast.to/stream/example", selected_provider=preferred
+    )
+    movie._FilmPalastEpisode__html = """
+        <li class="hostBg rb"><p class="hostName">VIDARA HD</p></li>
+        <li class="streamPlayBtn"><a href="https://vidaraa.cc/e/sample123">Play</a></li>
+        <li class="hostBg rb"><p class="hostName">VOE HD</p></li>
+        <li class="streamPlayBtn"><a href="https://voe.sx/e/sample123">Play</a></li>
+    """
+
+    assert movie.provider_link(provider="Vidara") == "https://vidaraa.cc/e/sample123"
+    assert movie.provider_attempt_order() == expected_order
+
+
 def test_burningseries_rejects_unrelated_absolute_links(monkeypatch):
     show = bs.BurningSeriesSeries("https://bs.cine.to/serie/from")
     show._BurningSeriesSeries__html = (

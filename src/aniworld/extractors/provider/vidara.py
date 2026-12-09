@@ -7,7 +7,11 @@ from curl_cffi import requests
 
 def get_direct_link_from_vidara(embed_url):
     parsed = urlparse(embed_url or "")
-    if parsed.scheme != "https" or parsed.hostname not in {"vidara.to", "vidara.so"}:
+    if parsed.scheme != "https" or parsed.hostname not in {
+        "vidara.to",
+        "vidara.so",
+        "vidaraa.cc",
+    }:
         raise ValueError("Invalid Vidara embed URL")
     filecode = parsed.path.rstrip("/").rsplit("/", 1)[-1]
     if not filecode or not filecode.isalnum():
