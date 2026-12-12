@@ -211,12 +211,20 @@ class _ChallengeSolver:
             for w in widgets
         )
 
-    def ready_to_submit(self, page) -> bool:
+    def ready_to_submit(self, page, frames=None) -> bool:
         manual = os.getenv("ANIWORLD_CAPTCHA_MANUAL", "0").strip() == "1"
         widgets = []
-        for frame in page.frames:
+        self.widgets = None
+        for frame in page.frames if frames is None else frames:
             try:
                 current = _widgets(frame)
+                if (
+                    frames is not None
+                    and frame == page.main_frame
+                    and any(not widget.get("modal") for widget in current)
+                ):
+                    # The episode page can have unrelated controls outside the dialog.
+                    return False
                 widgets.extend(current)
                 for widget in current:
                     if widget.get("pending"):
@@ -266,7 +274,8 @@ class _ChallengeSolver:
                                 ):
                                     checkbox.check(timeout=1000)
                                     clicked = True
-                    else:
+                    elif frames is None:
+                        # A scoped player action must not click into embedded pages.
                         for child in frame.child_frames:
                             if (
                                 child.is_detached()
@@ -586,13 +595,24 @@ def _provider_result(context, source, submitted, existing_frames):
     return None
 
 
-def _click_submit_button(page):
-    for frame in page.frames:
-        buttons = frame.locator(
-            'button[type="submit"], input[type="submit"], button:has-text("Weiter")'
+def _click_submit_button(page, frames=None, *, modal=False):
+    selector = 'button[type="submit"], input[type="submit"], button:has-text("Weiter")'
+    if frames is not None:
+        # A player document can also contain unrelated forms or external form owners.
+        scope = "#playerPrepareModal " if modal else ""
+        selector = (
+            f'{scope}button:has-text("Weiter"):not([form]):not([formaction])'
+            ":not(form:not(#player-prepare-form) button)"
         )
+    for frame in page.frames if frames is None else frames:
+        buttons = frame.locator(selector)
         for button in buttons.all():
             if button.is_visible() and button.is_enabled():
+                if (
+                    frames is not None
+                    and button.inner_text(timeout=500).strip() != "Weiter"
+                ):
+                    continue
                 # Dispatch the site's click handler without hitting ad overlays.
                 button.evaluate("button => button.click()")
                 return True
@@ -831,6 +851,55 @@ def _track_player_navigation(page, source):
     return committed, blocked
 
 
+def _player_bridge_frames(frame, source):
+    """Only interact with the site's selected player, never a hoster or ad."""
+    current = urlparse(frame.url)
+    if (
+        current.scheme != source.scheme
+        or current.netloc.lower().removeprefix("www.")
+        != source.netloc.lower().removeprefix("www.")
+        or current.path.rstrip("/") != "/r"
+    ):
+        return []
+    return [frame]
+
+
+class _PlayerChallenge:
+    """Advance a player bridge while its verification widgets change."""
+
+    def __init__(self):
+        self.solver = _ChallengeSolver(optional=("turnstile",))
+        self.submitted = False
+        self.optional_verified = None
+        self.required = frozenset()
+
+    def advance(self, page, frames, *, modal=False):
+        ready = self.solver.ready_to_submit(page, frames)
+        widgets = self.solver.widgets
+        if widgets is None:
+            return
+        blocked = any(self.solver.blocks(widget) for widget in widgets)
+        verified = self.solver.optional_verified(widgets)
+        required = frozenset(
+            widget["kind"]
+            for widget in widgets
+            if not (widget["kind"] in self.solver.optional and widget.get("modal"))
+        )
+        if blocked:
+            self.submitted = False
+            return
+        retry = self.submitted and (
+            (verified and self.optional_verified is False)
+            or bool(required - self.required)
+        )
+        if (
+            (not self.submitted and (ready or not widgets)) or retry
+        ) and _click_submit_button(page, frames[:1], modal=modal):
+            self.submitted = True
+            self.optional_verified = verified
+            self.required = required
+
+
 def _player_login_hint(url):
     from ..config import is_sto_host
     from ..models.common.http import PLAYER_ACCOUNT_SETTINGS
@@ -949,6 +1018,9 @@ def wait_for_player(url, provider, language, language_id):
         clicked = []
         selected = None
         last_choice = ()
+        challenge = None
+        challenge_key = None
+        modal_challenge = None
         while time.monotonic() < deadline:
             if session and _force_cancel_requested():
                 raise DownloadCancelled("Download cancelled")
@@ -958,6 +1030,7 @@ def wait_for_player(url, provider, language, language_id):
                 selected = None
                 last_choice = ()
                 clicked.clear()
+                challenge = challenge_key = modal_challenge = None
                 page.wait_for_timeout(500)
                 continue
             result = None
@@ -982,6 +1055,32 @@ def wait_for_player(url, provider, language, language_id):
                                 and _is_provider_url(frame.url, url)
                             ):
                                 result = frame.url
+                            elif (
+                                choice is not None
+                                and frame is not None
+                                and player_links.get(frame) == selected[2]
+                            ):
+                                frames = _player_bridge_frames(frame, source)
+                                if frames:
+                                    key = (frame, selected[2])
+                                    if key != challenge_key:
+                                        challenge = _PlayerChallenge()
+                                        challenge_key = key
+                                        modal_challenge = None
+                                    challenge.advance(page, frames)
+                                    if (
+                                        page.locator(
+                                            "#playerPrepareModal:visible"
+                                        ).count()
+                                        == 1
+                                    ):
+                                        if modal_challenge is None:
+                                            modal_challenge = _PlayerChallenge()
+                                        modal_challenge.advance(
+                                            page, [page.main_frame], modal=True
+                                        )
+                                    else:
+                                        modal_challenge = None
                         finally:
                             element.dispose()
                 # The site can reset the initial selection while the player loads.
