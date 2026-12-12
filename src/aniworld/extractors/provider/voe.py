@@ -17,9 +17,11 @@ try:
     from ...autodeps import ChromiumDependencyError
     from ...config import DEFAULT_USER_AGENT, GLOBAL_SESSION, PROVIDER_HEADERS_D
     from ...playwright.captcha import is_captcha_page, solve_captcha_page
+    from ..common import ProviderUnavailable
 except ImportError:
     from aniworld.autodeps import ChromiumDependencyError
     from aniworld.config import DEFAULT_USER_AGENT, GLOBAL_SESSION, PROVIDER_HEADERS_D
+    from aniworld.extractors.common import ProviderUnavailable
     from aniworld.playwright.captcha import is_captcha_page, solve_captcha_page
 
 # -----------------------------
@@ -128,10 +130,6 @@ def extract_voe_source_from_html(html):
 # -----------------------------
 # Main VOE functions
 # -----------------------------
-class _VOEUnavailable(ValueError):
-    """The hoster reports a permanently missing video (404/410)."""
-
-
 def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, timeout=30):
     """Get direct VOE video URL with improved retry logic."""
     parsed_embed_url = urlparse((embeded_voe_link or "").strip())
@@ -154,7 +152,9 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
     def fetch(url):
         result = _voe_get(url, enhanced_headers, timeout)
         if result[2] in (404, 410):
-            raise _VOEUnavailable(f"VOE video unavailable (HTTP {result[2]}): {url}")
+            raise ProviderUnavailable(
+                f"VOE video unavailable (HTTP {result[2]}): {url}"
+            )
         return result
 
     def fetch_solved(url):
@@ -202,7 +202,7 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
                     m3u8 = M3U8_URL_PATTERN.search(html2)
                     if m3u8:
                         return m3u8.group(0)
-                except (_VOEUnavailable, ChromiumDependencyError):
+                except (ProviderUnavailable, ChromiumDependencyError):
                     raise
                 except Exception as err:
                     logger.debug(f"VOE redirect fetch failed: {err}")
@@ -214,7 +214,7 @@ def get_direct_link_from_voe(embeded_voe_link, headers=None, max_retries=3, time
 
             raise ValueError("No VOE video source found in page.")
 
-        except (_VOEUnavailable, ChromiumDependencyError):
+        except (ProviderUnavailable, ChromiumDependencyError):
             raise
         except (niquests.RequestException, Exception) as err:
             if attempt == max_retries - 1:
@@ -261,8 +261,7 @@ def get_preview_image_link_from_voe(embeded_voe_link, headers=None):
 
 
 if __name__ == "__main__":
-    # Tested on 2026/01/27 -> WORKING
-    # Example: https://voe.sx/e/oa16zsjaqohr
+    # Example: https://voe.sx/e/brrfb6svahr0
 
     # logging.basicConfig(level=logging.DEBUG)
 

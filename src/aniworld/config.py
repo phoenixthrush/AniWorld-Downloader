@@ -207,6 +207,7 @@ SUPPORTED_PROVIDERS = (
     "Gupload",
     "MoflixClick",
     "Vidara",
+    "Vixeo",
 )
 
 
@@ -301,6 +302,7 @@ PROVIDER_HEADERS_D = {
         "Accept-Encoding": "identity",
     },
     "Vidara": {"Referer": "https://vidara.to/"},
+    "Vixeo": {"Referer": "https://vixstream.app/"},
 }
 
 PROVIDER_HEADERS_W = {
@@ -327,6 +329,7 @@ PROVIDER_HEADERS_W = {
         "Accept-Encoding": "identity",
     },
     "Vidara": {"Referer": "https://vidara.to/"},
+    "Vixeo": {"Referer": "https://vixstream.app/"},
 }
 
 

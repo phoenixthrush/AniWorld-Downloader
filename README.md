@@ -107,6 +107,7 @@ Sites list the titles; stream hosters provide the video links. The table describ
 | Gupload | Implemented | Not implemented |
 | MoflixClick | Implemented | Not implemented |
 | Vidara | Implemented | Not implemented |
+| Vixeo | Implemented | Not implemented |
 | Vidmoly | Implemented | Implemented |
 | Vidoza | Implemented | Implemented |
 

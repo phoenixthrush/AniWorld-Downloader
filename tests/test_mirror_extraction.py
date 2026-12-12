@@ -1,7 +1,10 @@
+import base64
+import json
 from unittest.mock import Mock
 
 import pytest
 
+from aniworld.extractors.provider import vixeo
 from aniworld.models.burningseries import series as bs
 from aniworld.models.filmpalast_to import FilmPalastEpisode
 
@@ -122,9 +125,14 @@ def test_filmpalast_reads_multiline_director():
 
 @pytest.mark.parametrize(
     "preferred, expected_order",
-    [(None, ("VOE", "Vidara")), ("Vidara", ("Vidara", "VOE"))],
+    [
+        (None, ("VOE", "Vidara", "Vixeo")),
+        ("Vidara", ("Vidara", "VOE", "Vixeo")),
+        ("Vixeo", ("Vixeo", "VOE", "Vidara")),
+    ],
 )
-def test_filmpalast_discovers_vidara(preferred, expected_order):
+def test_filmpalast_discovers_alternate_hosters(monkeypatch, preferred, expected_order):
+    monkeypatch.setenv("ANIWORLD_PROVIDER_FALLBACK_ORDER", "VOE,Vidmoly,Vidoza")
     movie = FilmPalastEpisode(
         "https://filmpalast.to/stream/example", selected_provider=preferred
     )
@@ -133,10 +141,71 @@ def test_filmpalast_discovers_vidara(preferred, expected_order):
         <li class="streamPlayBtn"><a href="https://vidaraa.cc/e/sample123">Play</a></li>
         <li class="hostBg rb"><p class="hostName">VOE HD</p></li>
         <li class="streamPlayBtn"><a href="https://voe.sx/e/sample123">Play</a></li>
+        <li class="hostBg rb"><p class="hostName">Vixeo HD</p></li>
+        <li class="streamPlayBtn"><a href="https://vidsonic.net/e/sample123">Play</a></li>
+        <li class="hostBg rb"><p class="hostName">Vixeo HD</p></li>
+        <li class="streamPlayBtn"><a href="https://vixeo.io/e/sample123">Play</a></li>
     """
 
     assert movie.provider_link(provider="Vidara") == "https://vidaraa.cc/e/sample123"
+    assert movie.provider_link(provider="Vixeo") == "https://vixeo.io/e/sample123"
     assert movie.provider_attempt_order() == expected_order
+
+
+def test_filmpalast_keeps_each_active_link_in_its_own_row(monkeypatch):
+    movie = FilmPalastEpisode("https://filmpalast.to/stream/example")
+    movie._FilmPalastEpisode__html = """
+        <li><p class="hostName">VOE HD</p></li>
+        <li class="streamPlayBtn"><!--<a href="https://voe.sx/gone">Play</a>--></li>
+        <li><p class="hostName">VIDARA HD</p></li>
+        <li class="streamPlayBtn"><a data-player-url="//vidaraa.cc/e/abc">Play</a></li>
+        <li><p class="hostName">VOE HD</p></li>
+        <li class="streamPlayBtn"><a href="https://voe.sx/abc">Play</a></li>
+    """
+    fetch = Mock()
+    monkeypatch.setattr(vixeo.GLOBAL_SESSION, "get", fetch)
+    movie.selected_provider = "VOE"
+    assert movie.provider_url == "https://voe.sx/abc"
+    movie.selected_provider = "Vidara"
+    assert movie.provider_url == "https://vidaraa.cc/e/abc"
+    fetch.assert_not_called()
+
+
+def test_vixeo_reads_stream_from_player_config(monkeypatch):
+    stream_url = "https://cdn.example/video/master.m3u8"
+    source = stream_url.encode("ascii")[::-1].hex("|")
+    config = base64.b64encode(json.dumps({"source": source}).encode()).decode()
+    response = Mock(
+        is_redirect=False,
+        url="https://vixstream.app/e/sample123",
+        text=f'<div data-config="{config}" id="streamsonic-player-root"></div>',
+    )
+    redirect = Mock(is_redirect=True, headers={"Location": response.url})
+    fetch = Mock(side_effect=[redirect, response])
+    monkeypatch.setattr(vixeo.GLOBAL_SESSION, "get", fetch)
+
+    assert (
+        vixeo.get_direct_link_from_vixeo("https://vixeo.io/e/sample123") == stream_url
+    )
+    response.raise_for_status.assert_called_once_with()
+    assert fetch.call_args.args[0] == response.url
+
+
+def test_vixeo_checks_the_destination_before_following_a_redirect(monkeypatch):
+    redirect = Mock(
+        is_redirect=True, headers={"Location": "https://unrelated.example/"}
+    )
+    fetch = Mock(return_value=redirect)
+    monkeypatch.setattr(vixeo.GLOBAL_SESSION, "get", fetch)
+    with pytest.raises(ValueError, match="Invalid Vixeo embed URL"):
+        vixeo.get_direct_link_from_vixeo("https://vixeo.io/e/sample123")
+    fetch.assert_called_once()
+    assert fetch.call_args.kwargs["allow_redirects"] is False
+
+
+def test_vixeo_rejects_an_unrelated_embed_domain():
+    with pytest.raises(ValueError, match="Invalid Vixeo embed URL"):
+        vixeo.get_direct_link_from_vixeo("https://vixeo.io.example/e/sample123")
 
 
 def test_burningseries_rejects_unrelated_absolute_links(monkeypatch):

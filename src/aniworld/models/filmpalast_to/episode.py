@@ -13,6 +13,7 @@ try:
         build_provider_attempt_order,
         logger,
     )
+    from ...extractors.provider.vixeo import is_vixeo_embed_url
     from ..common import ProviderData, check_downloaded, movie_folder_enabled
     from ..common.common import clean_title
     from ..common.common import (
@@ -38,6 +39,7 @@ except ImportError:
         build_provider_attempt_order,
         logger,
     )
+    from aniworld.extractors.provider.vixeo import is_vixeo_embed_url
     from aniworld.models.common import (
         ProviderData,
         check_downloaded,
@@ -314,7 +316,14 @@ class FilmPalastEpisode:
     @property
     def provider_url(self):
         if self.__provider_url is None:
-            self.__provider_url = GLOBAL_SESSION.get(self.redirect_url, timeout=30).url
+            # Direct player links are already fetched by their extractors.
+            link = self.redirect_url
+            if self.selected_provider in ("VOE", "Vidara", "Vixeo") and (
+                host_to_provider(urlparse(link).hostname) == self.selected_provider
+            ):
+                self.__provider_url = link
+            else:
+                self.__provider_url = GLOBAL_SESSION.get(link, timeout=30).url
         return self.__provider_url
 
     @property
@@ -459,18 +468,21 @@ class FilmPalastEpisode:
         #   <li class="streamPlayBtn …"> … <a … href="https://voe.sx/…">Play</a>
         pattern = re.compile(
             r'hostName">([^<]+)</p></li>\s*'
-            r'<li class="streamPlayBtn[^>]*>.*?href="([^"]+)"',
+            r'<li class="streamPlayBtn[^>]*>\s*<a\b[^>]*\s(?:href|data-player-url)="([^"]+)"',
             re.DOTALL,
         )
-        for name, href in pattern.findall(self._html):
+        html = re.sub(r"<!--.*?-->", "", self._html, flags=re.DOTALL)
+        for name, href in pattern.findall(html):
             provider = host_to_provider(name)
             if not provider or provider in providers:
                 continue
-            redirect = href.strip()
+            redirect = unescape(href.strip())
             if redirect.startswith("//"):
                 redirect = "https:" + redirect
             elif redirect.startswith("/"):
                 redirect = "https://filmpalast.to" + redirect
+            if provider == "Vixeo" and not is_vixeo_embed_url(redirect):
+                continue
             providers[provider] = redirect
 
         if not providers:

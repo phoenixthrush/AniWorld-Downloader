@@ -10,6 +10,7 @@ from niquests import Response
 
 from aniworld.autodeps import ChromiumDependencyError
 from aniworld.config import GLOBAL_SESSION, STO_DOMAINS
+from aniworld.extractors.common import ProviderUnavailable
 from aniworld.extractors.provider import voe
 from aniworld.models import AniworldEpisode, SerienstreamEpisode
 from aniworld.models.common import common
@@ -90,7 +91,7 @@ def test_deleted_voe_does_not_retry(monkeypatch, status, redirect):
     sleep = Mock()
     monkeypatch.setattr(voe, "_voe_get", fetch)
     monkeypatch.setattr(voe.time, "sleep", sleep)
-    with pytest.raises(ValueError, match=f"HTTP {status}"):
+    with pytest.raises(ProviderUnavailable, match=f"HTTP {status}"):
         voe.get_direct_link_from_voe("https://voe.sx/e/start")
     assert fetch.call_count == len(responses)
     sleep.assert_not_called()
@@ -319,7 +320,9 @@ def test_signed_in_episode_refreshes_a_gone_player_link(
 
 
 @pytest.mark.parametrize("action", ["download", "watch", "syncplay"])
-@pytest.mark.parametrize("failure", [PlayerVerificationTimeout, PlayerLinkGone])
+@pytest.mark.parametrize(
+    "failure", [PlayerVerificationTimeout, PlayerLinkGone, ProviderUnavailable]
+)
 def test_player_failure_stays_bounded_across_episode_actions(
     monkeypatch, tmp_path, action, failure
 ):

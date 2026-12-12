@@ -2,6 +2,7 @@
 
 import importlib
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -212,6 +213,45 @@ def test_direct_provider_cli_only_passes_configured_headers(
     [command] = commands
     assert command[command.index("-i") + 1] == url
     assert ("-headers" in command) is expect_headers
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+def test_direct_vidara_download_handles_disguised_segments(
+    monkeypatch, downloads, suffix
+):
+    import ffmpeg
+
+    from aniworld.extractors import provider_functions
+    from aniworld.models.common import common
+
+    embed = "https://vidaraa.cc/e/example"
+    playlist = "https://cdn.example/master.m3u8?token=test"
+    monkeypatch.setitem(
+        provider_functions, "get_direct_link_from_vidara", lambda url: playlist
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["aniworld", "--provider", "Vidara", "--provider-url", embed]
+    )
+    session = Mock()
+    session.get.side_effect = [
+        Mock(text=f"#EXTM3U\n#EXTINF:8,\npart.{suffix}\n#EXT-X-ENDLIST"),
+        Mock(content=b"segment"),
+    ]
+    monkeypatch.setattr(common.niquests, "Session", lambda: session)
+    inputs = []
+
+    def run(node):
+        args = ffmpeg.get_args(node)
+        source = args[args.index("-i") + 1]
+        inputs.append(source if source == playlist else Path(source).read_bytes())
+        assert Path(args[-1]) == downloads / "input.mkv"
+
+    monkeypatch.setattr(ffmpeg.nodes.OutputStream, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        entry.parse_args()
+    assert exc.value.code == 0
+    assert inputs == [b"segment" if suffix == "js" else playlist]
+    assert not list(downloads.iterdir())
 
 
 def test_legacy_windows_banner_is_printed(monkeypatch, capsys):

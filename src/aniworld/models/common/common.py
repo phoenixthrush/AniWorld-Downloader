@@ -11,11 +11,13 @@ import sys
 import threading
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import ffmpeg
 import niquests
 
 from ...autodeps import DependencyManager
+from ...extractors.common import ProviderUnavailable
 from .http import PlayerLinkGone, PlayerVerificationTimeout
 from .numbering import EPISODE_URL_PREFIX
 
@@ -919,17 +921,20 @@ def _download_direct_http(episode_path, stream_url, file_name):
         _reset_ffmpeg_progress(active=False)
 
 
+def _local_hls_inputs(video_path, audio_path):
+    video = ffmpeg.input(str(video_path))
+    if audio_path is not None:
+        return video.video, ffmpeg.input(str(audio_path)).audio
+    return (video,)
+
+
 def _assemble_local_hls(
     video_path, audio_path, output_path, video_codec, stream_metadata, label
 ):
     """Write downloaded HLS media to one file, using separate audio when present."""
-    video = ffmpeg.input(str(video_path))
-    inputs = (video,)
-    if audio_path is not None:
-        inputs = (video.video, ffmpeg.input(str(audio_path)).audio)
     _run_ffmpeg_with_progress(
         ffmpeg.output(
-            *inputs,
+            *_local_hls_inputs(video_path, audio_path),
             str(output_path),
             vcodec=video_codec,
             acodec="copy",
@@ -1281,6 +1286,21 @@ def _download_hls_manual(
     finally:
         _reset_ffmpeg_progress(active=False)
     return temp_ts, None
+
+
+def download_provider_hls(stream_url, headers, output_path):
+    """Handle --provider-url playlists with disguised segments such as Vidara's .js."""
+    with TemporaryDirectory(dir=output_path.parent) as workdir:
+        try:
+            video, audio = _download_hls_manual(
+                stream_url, headers, Path(workdir) / "video.ts", output_path.name
+            )
+        except _HLSManualUnsupported:
+            return False
+        ffmpeg.output(
+            *_local_hls_inputs(video, audio), str(output_path), c="copy"
+        ).run()
+        return True
 
 
 def _hls_rendition_download(stream_url, temp_prefix, headers, audio_code, ep_label):
@@ -1640,7 +1660,9 @@ def download(self):
                     f"Download attempt {attempt}/{provider_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
-                if attempt < provider_retries and not isinstance(e, PlayerLinkGone):
+                if attempt < provider_retries and not isinstance(
+                    e, (PlayerLinkGone, ProviderUnavailable)
+                ):
                     logger.debug(f"Retrying download with provider {provider_name}...")
                     continue
 
@@ -1727,7 +1749,9 @@ def watch(self):
                     f"Watch attempt {attempt}/{max_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
-                if attempt < max_retries and not isinstance(e, PlayerLinkGone):
+                if attempt < max_retries and not isinstance(
+                    e, (PlayerLinkGone, ProviderUnavailable)
+                ):
                     logger.debug(f"Retrying watch with provider {provider_name}...")
                     continue
 

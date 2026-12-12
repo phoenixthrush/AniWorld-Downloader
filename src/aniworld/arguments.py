@@ -531,12 +531,21 @@ def parse_args():
 
         download_dir = resolve_download_path()
         download_dir.mkdir(parents=True, exist_ok=True)
-        output_path = str(download_dir / "input.mkv")
+        output_path = download_dir / "input.mkv"
+
+        if provider_key == "Vidara" and ".m3u8" in direct_link.split("?", 1)[0].lower():
+            from .models.common.common import download_provider_hls
+
+            if output_path.exists():
+                logger.error("File already exists: %s", output_path)
+                sys.exit(1)
+            if download_provider_hls(direct_link, headers, output_path):
+                sys.exit(0)
 
         (
             ffmpeg.input(direct_link, **input_options)
             .output(
-                output_path,
+                str(output_path),
                 c="copy",
                 f="matroska",
             )

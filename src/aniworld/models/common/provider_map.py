@@ -22,6 +22,8 @@ _ALIASES = (
     ("vidmoly", "Vidmoly"),
     ("vidoza", "Vidoza"),
     ("vidara", "Vidara"),
+    ("vixeo", "Vixeo"),
+    ("vixstream.app", "Vixeo"),
     ("filemoon", "Filemoon"),
     ("moflix-stream.click", "MoflixClick"),
     ("gxplayer", "MegaKino"),

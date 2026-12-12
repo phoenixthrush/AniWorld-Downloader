@@ -11,6 +11,10 @@ _JSON_LD = re.compile(
 )
 
 
+class ProviderUnavailable(ValueError):
+    """The hoster cannot serve this video on an immediate retry."""
+
+
 def walk_objects(value):
     """Yield dictionaries from nested JSON objects and arrays."""
     if isinstance(value, dict):

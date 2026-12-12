@@ -2,12 +2,15 @@
 
 import base64
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from aniworld import search
+from aniworld.extractors.common import ProviderUnavailable
 from aniworld.extractors.provider import gupload, moflixclick, vidara
 from aniworld.models.common.provider_map import host_to_provider
 from aniworld.models.moflix_stream import series as moflix
@@ -409,7 +412,9 @@ def test_vidara_uses_its_stream_api(monkeypatch, domain):
                 payload={"streaming_url": "https://cdn.example/master.m3u8"}
             )
 
-    monkeypatch.setattr(vidara.requests, "Session", lambda **kwargs: Session())
+    monkeypatch.setattr(
+        vidara.requests, "Session", lambda **kwargs: nullcontext(Session())
+    )
     assert (
         vidara.get_direct_link_from_vidara(embed_url)
         == "https://cdn.example/master.m3u8"
@@ -419,6 +424,55 @@ def test_vidara_uses_its_stream_api(monkeypatch, domain):
 def test_vidara_rejects_untrusted_embed_domain():
     with pytest.raises(ValueError, match="Invalid Vidara embed URL"):
         vidara.get_direct_link_from_vidara("https://vidaraa.cc.example/e/sample123")
+
+
+@pytest.mark.parametrize(
+    "mirror, reachable",
+    [
+        ("https://pioqthn.com/e/sample123", True),
+        ("https://pioqthn.com/e/sample123", False),
+        ("https://pioqthn.com/e/other", None),
+        ("https://pioqthn.com.example/e/sample123", None),
+    ],
+)
+def test_vidara_only_uses_a_reachable_mirror_for_the_same_file(
+    monkeypatch, mirror, reachable
+):
+    embed = "https://vidaraa.cc/e/sample123"
+    session = Mock()
+    session.get.side_effect = [
+        _response(text=f"var MIRROR = '{mirror}';"),
+        _response() if reachable else vidara.requests.RequestsError("unavailable"),
+    ]
+    stream = "https://cdn.example/master.m3u8"
+    session.post.return_value = _response(payload={"streaming_url": stream})
+    monkeypatch.setattr(
+        vidara.requests, "Session", lambda **kwargs: nullcontext(session)
+    )
+
+    assert vidara.get_direct_link_from_vidara(embed) == stream
+    expected = [embed] if reachable is None else [embed, mirror]
+    assert [call.args[0] for call in session.get.call_args_list] == expected
+    player = mirror if reachable else embed
+    origin = player.split("/e/")[0]
+    session.post.assert_called_once_with(
+        f"{origin}/api/stream",
+        json={"filecode": "sample123", "device": "web"},
+        headers={"Origin": origin, "Referer": player},
+        timeout=20,
+        allow_redirects=False,
+    )
+
+
+def test_vidara_rate_limit_stops_immediate_retries(monkeypatch):
+    session = Mock()
+    session.get.return_value = _response()
+    session.post.return_value.status_code = 429
+    monkeypatch.setattr(
+        vidara.requests, "Session", lambda **kwargs: nullcontext(session)
+    )
+    with pytest.raises(ProviderUnavailable, match="HTTP 429"):
+        vidara.get_direct_link_from_vidara("https://vidaraa.cc/e/sample123")
 
 
 @pytest.mark.parametrize("provider", ["Gupload", "MoflixClick", "Vidara"])

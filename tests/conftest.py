@@ -19,7 +19,11 @@ from patchright.sync_api import BrowserType
 # Has to happen before aniworld is imported: config.py reads this at import
 # time to decide where .env, the database and the flask secret live.
 _SANDBOX = Path(tempfile.mkdtemp(prefix="aniworld-tests-"))
-os.environ["ANIWORLD_INSTALL_FOLDER"] = str(_SANDBOX / "config")
+_CONFIG = _SANDBOX / "config"
+_CONFIG.mkdir()
+# An absent .env triggers migration from the user's real ~/.aniworld folder.
+(_CONFIG / ".env").touch()
+os.environ["ANIWORLD_INSTALL_FOLDER"] = str(_CONFIG)
 
 
 def blocked_network(*args, **kwargs):
@@ -81,7 +85,7 @@ def clean_env(monkeypatch, tmp_path):
     for key in list(os.environ):
         if key.startswith(_OWNED_PREFIXES):
             monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("ANIWORLD_INSTALL_FOLDER", str(_SANDBOX / "config"))
+    monkeypatch.setenv("ANIWORLD_INSTALL_FOLDER", str(_CONFIG))
 
     downloads = tmp_path / "downloads"
     downloads.mkdir()

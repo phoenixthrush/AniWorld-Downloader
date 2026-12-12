@@ -38,7 +38,9 @@ PASS, FAIL, SKIP, NOIMPL = "PASS", "FAIL", "SKIP", "NOIMPL"
 # down at any time. A 404 here usually means the video is gone, not that the
 # extractor broke. Replace it with any current embed URL from that hoster.
 FALLBACK_EMBEDS = {
-    "VOE": "https://voe.sx/e/on0cg79zre0c",
+    "VOE": "https://voe.sx/e/brrfb6svahr0",
+    "Vidara": "https://vidaraa.cc/e/t3RsTMOya72KL",
+    "Vixeo": "https://vixeo.io/e/EL08LZD6tbks",
     "Doodstream": "https://playmogo.com/e/h9ifa0wgocdz",
     "Vidmoly": "https://vidmoly.net/embed-zquo82b8dm1k.html",
     "Vidoza": "https://videzz.net/embed-xneznizpludf.html",
