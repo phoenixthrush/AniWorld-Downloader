@@ -9,6 +9,7 @@ from unittest.mock import Mock, call
 import pytest
 
 from aniworld import entry, search
+from aniworld.models.common.http import PlayerVerificationTimeout
 
 # The packages re-export functions that shadow their submodule names.
 a4k = importlib.import_module("aniworld.anime4k.anime4k")
@@ -29,6 +30,20 @@ def test_search_eof_exits_cleanly(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["aniworld"])
     monkeypatch.setattr("builtins.input", eof)
     assert entry.aniworld() == 1
+    assert "unexpected error" not in capsys.readouterr().err
+
+
+def test_player_timeout_exits_without_an_unexpected_error(monkeypatch, capsys):
+    url = "https://serienstream.to/serie/example/staffel-1/episode-1"
+    monkeypatch.setattr(sys, "argv", ["aniworld", url])
+    run = Mock(side_effect=PlayerVerificationTimeout("Verification timed out"))
+    monkeypatch.setattr(entry, "run_action", run)
+    unexpected = Mock()
+    monkeypatch.setattr(entry.logger, "exception", unexpected)
+
+    assert entry.aniworld() == 1
+    run.assert_called_once()
+    unexpected.assert_not_called()
     assert "unexpected error" not in capsys.readouterr().err
 
 

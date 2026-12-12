@@ -7,6 +7,7 @@ from .config import ACTION_METHODS, VERSION
 from .logger import get_logger
 from .models.common import run_each
 from .models.common.batch import run_batch
+from .models.common.http import PlayerVerificationTimeout
 from .providers import normalize_url, resolve_provider
 
 logger = get_logger(__name__)
@@ -218,6 +219,10 @@ def aniworld():
     except KeyboardInterrupt:
         print("\nQuitting.", file=sys.stderr)
         return 130
+
+    except PlayerVerificationTimeout:
+        # The player already logged how to retry.
+        return 1
 
     except Exception as err:
         logger.exception("Unexpected error occurred")

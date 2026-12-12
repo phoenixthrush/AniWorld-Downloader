@@ -127,7 +127,7 @@ To choose a language and provider without opening the menu:
 aniworld --no-menu --language "German Dub" --provider VOE "https://aniworld.to/anime/highschool-dxd/staffel-1/episode-1"
 ```
 
-If the browser opens for AniWorld or SerienStream, select the requested provider and language, complete verification, and continue in the player. In the Web UI, do this through **Solve captcha** in the queue.
+If the browser opens for AniWorld or SerienStream, the downloader tries to select your provider and language automatically. If the site asks for verification, complete it in the browser or through **Solve captcha** in the Web UI queue.
 
 For all options, more examples, or your installed version:
 
