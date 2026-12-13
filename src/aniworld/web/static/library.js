@@ -299,5 +299,137 @@
   });
 
   if (refreshBtn) refreshBtn.addEventListener("click", load);
+
+  /* ===== Completeness check (issue #405) =====
+   * Read-only: asks the backend to compare every title against aniworld.to and
+   * report what is missing locally. Nothing is ever downloaded here.
+   */
+  const checkBtn = document.getElementById("libraryCheckBtn");
+  const checkPanel = document.getElementById("libraryCheckPanel");
+  const checkSummary = document.getElementById("libraryCheckSummary");
+  const checkReport = document.getElementById("libraryCheckReport");
+  let checkTimer = null;
+
+  const CHECK_STATUS_CLASS = {
+    complete: "status-completed",
+    incomplete: "status-queued",
+    "no-match": "status-cancelled",
+    "search-failed": "status-cancelled",
+    error: "status-failed",
+  };
+
+  function checkStatusLabel(status) {
+    const labels = {
+      complete: t("library.check_complete", "Complete"),
+      incomplete: t("library.check_incomplete", "Incomplete"),
+      "no-match": t("library.check_no_match", "Not found online"),
+      "search-failed": t("library.check_search_failed", "Search failed"),
+      error: t("common.failed", "Failed"),
+    };
+    return labels[status] || status;
+  }
+
+  function checkRowDetail(row) {
+    if (row.status === "incomplete") {
+      return (
+        `${row.have}/${row.online_total} ${t("library.episodes", "ep")} · ` +
+        t("library.check_missing_n", "{n} missing").replace("{n}", row.missing)
+      );
+    }
+    if (row.status === "no-match" || row.status === "search-failed") {
+      return `${row.have} ${t("library.episodes", "ep")} ${t("library.check_local_only", "on disk")}`;
+    }
+    return row.reason ? esc(row.reason) : "";
+  }
+
+  function renderCheckReport(state) {
+    const report = state.report;
+
+    if (state.running) {
+      const p = state.progress || {};
+      checkSummary.textContent =
+        t("library.check_running", "Checking...") +
+        (p.total ? ` ${p.done || 0}/${p.total}` : "");
+    } else if (report) {
+      checkSummary.textContent = t(
+        "library.check_summary",
+        "{complete} complete, {incomplete} incomplete, {missing} episode(s) missing, {unmatched} not found"
+      )
+        .replace("{complete}", report.complete)
+        .replace("{incomplete}", report.incomplete)
+        .replace("{missing}", report.missing_episodes)
+        .replace("{unmatched}", report.unmatched);
+    } else {
+      checkSummary.textContent = "";
+    }
+
+    if (!report) {
+      checkReport.innerHTML = state.running
+        ? `<div class="empty-state">${t("library.check_running", "Checking...")}</div>`
+        : "";
+      return;
+    }
+
+    // Only the titles that need attention; complete ones are just counted above.
+    const rows = (report.results || []).filter((row) => row.status !== "complete");
+    if (!rows.length) {
+      checkReport.innerHTML = `<div class="empty-state">${t("library.check_all_complete", "Every matched title is complete.")}</div>`;
+      return;
+    }
+
+    checkReport.innerHTML = rows
+      .map((row) => {
+        const cls = CHECK_STATUS_CLASS[row.status] || "status-queued";
+        const where = row.where
+          ? `<span class="sync-row-where">${esc(row.where)}</span>`
+          : "";
+        return `
+          <div class="sync-row">
+            <div class="sync-row-main">
+              <span class="sync-row-title">${esc(row.folder)}${where}</span>
+              <span class="sync-row-detail">${checkRowDetail(row)}</span>
+            </div>
+            <span class="status-pill ${cls}">${esc(checkStatusLabel(row.status))}</span>
+          </div>`;
+      })
+      .join("");
+  }
+
+  async function pollCheck() {
+    let state;
+    try {
+      state = await apiFetch("/api/library/check/status");
+    } catch (error) {
+      checkBtn.disabled = false;
+      checkBtn.textContent = t("library.check", "Check completeness");
+      return;
+    }
+    renderCheckReport(state);
+    checkBtn.disabled = Boolean(state.running);
+    checkBtn.textContent = state.running
+      ? t("library.check_running", "Checking...")
+      : t("library.check", "Check completeness");
+    if (state.running) checkTimer = setTimeout(pollCheck, 2000);
+  }
+
+  if (checkBtn) {
+    checkBtn.addEventListener("click", async () => {
+      checkPanel.hidden = false;
+      checkBtn.disabled = true;
+      checkBtn.textContent = t("library.check_running", "Checking...");
+      checkReport.innerHTML = `<div class="empty-state">${t("library.check_running", "Checking...")}</div>`;
+      try {
+        await apiSend("/api/library/check", "POST");
+      } catch (error) {
+        showToast(error.message);
+        checkBtn.disabled = false;
+        checkBtn.textContent = t("library.check", "Check completeness");
+        return;
+      }
+      if (checkTimer) clearTimeout(checkTimer);
+      pollCheck();
+    });
+  }
+
   load();
 })();

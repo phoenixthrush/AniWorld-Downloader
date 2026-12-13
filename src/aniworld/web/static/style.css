@@ -317,6 +317,23 @@ h3 {
   margin-bottom: 0;
 }
 
+.page-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-check-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.library-check-head h2 {
+  margin-bottom: 0;
+}
+
 .page-hint,
 .hint {
   color: var(--text-muted);
