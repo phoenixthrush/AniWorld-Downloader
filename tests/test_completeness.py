@@ -53,7 +53,7 @@ def test_match_series_url_reports_no_match_when_titles_differ(monkeypatch):
             }
         ],
     )
-    url, title, reason = completeness._match_series_url("Bunny Girl Senpai")
+    url, _title, reason = completeness._match_series_url("Bunny Girl Senpai")
     assert url is None
     assert reason == "no-match"
 
@@ -86,7 +86,9 @@ def test_coverage_counts_missing_episodes(monkeypatch):
         lambda episodes, have, strict=False: {0: "s1e1", 1: "s1e2"},
     )
 
-    total, missing = completeness._coverage("https://aniworld.to/anime/stream/x", have=set())
+    total, missing = completeness._coverage(
+        "https://aniworld.to/anime/stream/x", have=set()
+    )
     assert total == 3
     assert missing == ["s1e3"]
 
@@ -103,7 +105,9 @@ def test_run_check_builds_a_report(monkeypatch, tmp_path):
         "_title_folders",
         lambda: [(complete, "Default"), (partial, "Default"), (unknown, "Default")],
     )
-    monkeypatch.setattr(completeness, "episode_files_in_folder", lambda folder: {(1, 1)})
+    monkeypatch.setattr(
+        completeness, "episode_files_in_folder", lambda folder: {(1, 1)}
+    )
 
     def fake_match(name):
         if name == "Unknown Show":
