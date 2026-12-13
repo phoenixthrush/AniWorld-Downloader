@@ -35,6 +35,8 @@ ADMIN_ENDPOINTS = {
     "api.update_custom_path",
     "api.delete_custom_path",
     "api.delete_library_item",
+    "api.library_check",
+    "api.library_check_status",
     "pages.autosync",
     "api.autosync_status",
     "api.autosync_run",

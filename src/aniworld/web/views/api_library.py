@@ -1,9 +1,11 @@
 """Library endpoints. Each one loads exactly one level of the tree."""
 
+import threading
+
 from flask import abort, jsonify, request
 
 from ...logger import get_logger
-from .. import library
+from .. import completeness, library
 from ..settings_store import library_enabled
 
 logger = get_logger(__name__)
@@ -14,6 +16,8 @@ def register(bp):
     bp.add_url_rule("/library/titles", view_func=library_titles)
     bp.add_url_rule("/library/title", view_func=library_title)
     bp.add_url_rule("/library/delete", view_func=delete_library_item, methods=["POST"])
+    bp.add_url_rule("/library/check", view_func=library_check, methods=["POST"])
+    bp.add_url_rule("/library/check/status", view_func=library_check_status)
 
 
 def _guard():
@@ -71,3 +75,32 @@ def delete_library_item():
     except library.LibraryError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify({"ok": True, "deleted": deleted})
+
+
+# ---------------------------------------------------------------------------
+# Completeness check (issue #405): read-only, never downloads
+# ---------------------------------------------------------------------------
+def library_check():
+    """Start a background pass that reports which episodes are missing online."""
+    _guard()
+    if completeness.is_running():
+        return jsonify({"error": "A completeness check is already running"}), 409
+
+    threading.Thread(
+        target=_run_check_quietly, name="aniworld-completeness", daemon=True
+    ).start()
+    return jsonify({"ok": True, "started": True})
+
+
+def _run_check_quietly():
+    try:
+        completeness.run_check()
+    except RuntimeError as exc:
+        logger.info("Completeness check skipped: %s", exc)
+    except Exception:
+        logger.exception("Completeness check failed")
+
+
+def library_check_status():
+    _guard()
+    return jsonify(completeness.state())
