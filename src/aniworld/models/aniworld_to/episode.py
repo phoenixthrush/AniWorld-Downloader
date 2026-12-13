@@ -37,6 +37,7 @@ from ..common.http import (
     get_html,
     get_saved_login_player,
     raise_for_gone_player_link,
+    raise_for_hoster_status,
 )
 from ..common.naming import existing_numbered_episode_path, naming_extension
 from ..common.numbering import episode_number_from_title
@@ -183,7 +184,13 @@ class AniworldEpisode:
             "www.aniworld.to",
         }:
             raise_for_gone_player_link(response, redirect_url)
-        response.raise_for_status()
+        if urlparse(str(response.url or redirect_url)).hostname in {
+            "aniworld.to",
+            "www.aniworld.to",
+        }:
+            response.raise_for_status()
+        else:
+            raise_for_hoster_status(response)
         return response
 
     @property

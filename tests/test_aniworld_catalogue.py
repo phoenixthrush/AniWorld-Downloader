@@ -182,6 +182,52 @@ def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
     assert calls == [(episode_url, "VOE", "German Dub", "1")]
 
 
+CHALLENGE = {"cf-mitigated": "challenge"}
+
+
+@pytest.mark.parametrize(
+    ("final_url", "headers", "resolves"),
+    [
+        ("https://playmogo.com/e/sample", CHALLENGE, True),
+        ("https://playmogo.com/e/sample", {}, False),
+        ("https://aniworld.to/r?t=x", CHALLENGE, False),
+    ],
+    ids=["hoster-challenge", "hoster-error", "aniworld-challenge"],
+)
+def test_only_a_hoster_challenge_passes_the_player_redirect(
+    monkeypatch, final_url, headers, resolves
+):
+    episode = AniworldEpisode(
+        f"{SERIES}/staffel-1/episode-1",
+        selected_language="German Dub",
+        selected_provider="Doodstream",
+    )
+    episode._AniworldEpisode__html = (
+        '<button data-play-url="/r?t=x"'
+        ' data-provider-name="Doodstream" data-language-id="1"></button>'
+    )
+
+    def forbidden():
+        raise RuntimeError("HTTP 403")
+
+    monkeypatch.setattr(
+        GLOBAL_SESSION,
+        "get",
+        lambda *a, **k: SimpleNamespace(
+            text="Just a moment...",
+            url=final_url,
+            status_code=403,
+            headers=headers,
+            raise_for_status=forbidden,
+        ),
+    )
+    if resolves:
+        assert episode.provider_url == final_url
+    else:
+        with pytest.raises(RuntimeError, match="HTTP 403"):
+            _ = episode.provider_url
+
+
 @pytest.mark.parametrize(
     "location",
     ["https://voe.sx/e/sample", "/login", None],

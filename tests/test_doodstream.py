@@ -47,6 +47,26 @@ def test_pass_md5_is_requested_from_the_mirror_the_embed_redirected_to(
     assert kwargs["headers"]["Referer"] == "https://playmogo.com/e/abc123"
 
 
+@pytest.mark.parametrize("stalls", [2, 3], ids=["recovers", "gives-up"])
+def test_stalled_requests_are_retried(monkeypatch, stalls):
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if len(calls) <= stalls:
+            raise doodstream.requests.exceptions.Timeout("curl: (28)")
+        return _response(url, "ok")
+
+    monkeypatch.setattr(doodstream.requests, "get", get)
+    url = "https://playmogo.com/e/abc123"
+    if stalls < doodstream.REQUEST_ATTEMPTS:
+        assert doodstream._doodstream_get(url, {}).text == "ok"
+    else:
+        with pytest.raises(doodstream.requests.exceptions.Timeout):
+            doodstream._doodstream_get(url, {})
+    assert calls == [url] * min(stalls + 1, doodstream.REQUEST_ATTEMPTS)
+
+
 @pytest.mark.parametrize(
     "page,message",
     [

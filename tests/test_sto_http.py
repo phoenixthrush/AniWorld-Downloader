@@ -48,6 +48,23 @@ def reset_active_host():
     http._active_idx = previous
 
 
+def test_hoster_challenge_after_player_redirect_keeps_the_hoster_url():
+    hoster = "https://playmogo.com/e/sample"
+    blocked = SimpleNamespace(
+        text="Just a moment...",
+        status_code=403,
+        url=hoster,
+        headers={"cf-mitigated": "challenge"},
+        raise_for_status=Mock(side_effect=RuntimeError("HTTP 403")),
+    )
+    session = Mock(get=Mock(return_value=blocked))
+
+    response = http.sto_get(f"https://{STO_DOMAINS[0]}/r?t=x", session=session)
+
+    assert response.url == hoster
+    session.get.assert_called_once()
+
+
 def test_empty_response_falls_back_to_next_domain():
     session = FakeSession([(None, 200), ("<html>working</html>", 200)])
 

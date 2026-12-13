@@ -41,6 +41,18 @@ class PlayerVerificationTimeout(TimeoutError):
     """The user did not complete verification within the manual wait."""
 
 
+def raise_for_hoster_status(response):
+    """Raise for a hoster's HTTP error, except its Cloudflare bot challenge.
+
+    Callers only need the hoster's URL. A challenge (e.g. Doodstream's 403 to
+    this session) says nothing about the video, and the extractor fetches the
+    page itself with a client the hoster accepts.
+    """
+    headers = getattr(response, "headers", None) or {}
+    if headers.get("cf-mitigated") != "challenge":
+        response.raise_for_status()
+
+
 def raise_for_gone_player_link(response, requested_url):
     """Distinguish a gone first-party player link from a hoster's HTTP error."""
     if getattr(response, "status_code", None) != 410:
@@ -83,7 +95,7 @@ def get_saved_login_player(redirect_url, *, host, site_hosts, hoster_timeout=15)
             and target.hostname.removeprefix("www.") not in site_hosts
         ):
             response = GLOBAL_SESSION.get(hoster_url, timeout=hoster_timeout)
-            response.raise_for_status()
+            raise_for_hoster_status(response)
             return response
     raise CaptchaRequired(
         f"{host} did not return a hoster for the saved login. "
