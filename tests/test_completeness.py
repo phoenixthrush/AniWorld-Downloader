@@ -269,3 +269,28 @@ def test_run_check_leaves_out_folders_without_episode_files(monkeypatch, tmp_pat
     report = completeness.run_check()
     assert [r["folder"] for r in report["results"]] == ["Blood Lad"]
     assert searched == ["Blood Lad"]
+
+
+def test_check_endpoint_refuses_a_request_not_sent_as_json(client, monkeypatch):
+    started = []
+    monkeypatch.setattr(completeness, "run_check", lambda **kw: started.append(kw))
+    # What a cross-site form can send: no body, no JSON content type.
+    response = client.post("/api/library/check")
+    assert response.status_code == 415
+    assert started == []
+
+
+def test_check_endpoint_starts_a_run_and_reports_running(client, monkeypatch):
+    import threading
+
+    gate = threading.Event()
+    monkeypatch.setattr(completeness, "run_check", lambda **kw: gate.wait(5))
+    try:
+        response = client.post("/api/library/check", json={})
+        assert response.status_code == 200
+        assert client.get("/api/library/check/status").get_json()["running"] is True
+        second = client.post("/api/library/check", json={})
+        assert second.status_code == 409
+    finally:
+        gate.set()
+        completeness._state["running"] = False

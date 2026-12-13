@@ -83,6 +83,8 @@ def delete_library_item():
 def library_check():
     """Start a background pass that reports which episodes are missing online."""
     _guard()
+    if not _sent_as_json():
+        return jsonify({"error": "Content-Type must be application/json"}), 415
     if completeness.is_running():
         return jsonify({"error": "A completeness check is already running"}), 409
 
@@ -91,6 +93,16 @@ def library_check():
         target=_run_check_quietly, name="aniworld-completeness", daemon=True
     ).start()
     return jsonify({"ok": True, "started": True})
+
+
+def _sent_as_json():
+    """Whether the request declares JSON, even with an empty body.
+
+    The app-wide check only looks at requests that carry a body, and these
+    endpoints take none, so a plain cross-site form could otherwise start a
+    library-wide scrape. A browser only sends this header from our own pages.
+    """
+    return (request.content_type or "").startswith("application/json")
 
 
 def _run_check_quietly():
