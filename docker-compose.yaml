@@ -22,10 +22,6 @@ services:
     # Uncomment "environment:" and only the settings you want to override.
     # See https://www.phoenixthrush.com/AniWorld-Downloader-Docs/configuration for setting descriptions.
     # environment:
-    #   # Storage
-    #   ANIWORLD_DOWNLOAD_PATH: "/app/Downloads"  # Image default
-    #   ANIWORLD_INSTALL_FOLDER: "/home/aniworld/.aniworld"
-
     #   # Web UI
     #   ANIWORLD_UI_LANGUAGE: "en"  # en | de
     #   ANIWORLD_ENABLE_LIBRARY: "1"
@@ -117,7 +113,6 @@ services:
     #   ANIWORLD_ANIWORLD_REMEMBER_TOKEN: ""  # aniworld.to
     #   ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN: ""  # serienstream.to
     #   ANIWORLD_UBLOCK: "0"
-    #   ANIWORLD_CAPTCHA_VISIBLE: "auto"  # auto | 1 | 0
     #   ANIWORLD_CAPTCHA_TIMEOUT: ""
     #   ANIWORLD_CAPTCHA_MANUAL: "0"
     #   ANIWORLD_CAPTCHA_DEBUG_LOG: "0"
@@ -125,23 +120,6 @@ services:
     #   # Runtime and diagnostics
     #   ANIWORLD_NO_AUTO_INSTALL: "0"
     #   ANIWORLD_DEBUG_MODE: "0"
-
-    #   # CLI menu and search
-    #   ANIWORLD_MENU_DOWNLOAD_ONLY: "1"  # Image default
-    #   ANIWORLD_NO_MENU: "0"
-    #   ANIWORLD_RANDOM_ANIME: "0"
-    #   ANIWORLD_USE_STO_SEARCH: "0"
-
-    #   # CLI playback
-    #   ANIWORLD_ANISKIP: "0"
-    #   ANIWORLD_KEEP_WATCHING: "0"
-    #   ANIWORLD_USE_IINA: "1"  # macOS only
-
-    #   # Syncplay
-    #   ANIWORLD_SYNCPLAY_HOST: ""
-    #   ANIWORLD_SYNCPLAY_ROOM: ""
-    #   ANIWORLD_SYNCPLAY_USERNAME: ""
-    #   ANIWORLD_SYNCPLAY_PASSWORD: ""
 
 volumes:
   aniworld-data:
