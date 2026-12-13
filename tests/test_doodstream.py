@@ -67,6 +67,27 @@ def test_stalled_requests_are_retried(monkeypatch, stalls):
     assert calls == [url] * min(stalls + 1, doodstream.REQUEST_ATTEMPTS)
 
 
+def test_pass_md5_timeout_retries_only_that_request(monkeypatch, caplog):
+    embed = "https://playmogo.com/e/abc123"
+    player = "https://playmogo.com/pass_md5/123-45-abc/xyz"
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if url == embed:
+            return _response(url, EMBED_HTML)
+        if calls.count(player) == 1:
+            raise doodstream.requests.exceptions.Timeout("curl: (28)")
+        return _response(url, "https://cdn.example/video~")
+
+    monkeypatch.setattr(doodstream.requests, "get", get)
+    with caplog.at_level("DEBUG", logger=doodstream.__name__):
+        link = doodstream.get_direct_link_from_doodstream(embed)
+    assert link.startswith("https://cdn.example/video~")
+    assert calls == [embed, player, player]
+    assert player not in caplog.text
+
+
 @pytest.mark.parametrize(
     "page,message",
     [

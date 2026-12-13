@@ -569,6 +569,7 @@ def test_player_selects_the_requested_track_once_after_a_dialog_closes(
     link = "https://s.to/r?t=english"
     dialog = Mock()
     dialog.count.side_effect = [1, 0, 0]
+    dialog.get_attribute.return_value = "unrelated-dialog"
     option = Mock()
     option.count.return_value = 1
     option.is_visible.return_value = True
@@ -587,6 +588,7 @@ def test_player_selects_the_requested_track_once_after_a_dialog_closes(
         advance(milliseconds)
         if dialog.count.call_count < 2:
             option.click.assert_not_called()
+            option.evaluate.assert_not_called()
         if page.wait_for_timeout.call_count == 4:
             page.evaluate.return_value = ["voe", "2", link]
             start = player_frame.request(link)
@@ -594,9 +596,94 @@ def test_player_selects_the_requested_track_once_after_a_dialog_closes(
 
     page.wait_for_timeout.side_effect = navigate
     assert captcha.wait_for_player(SOURCE, "VOE", "English Dub", "2") == PLAYER
-    option.click.assert_called_once()
+    option.evaluate.assert_called_once()
+    option.click.assert_not_called()
     if queued:
         page.screenshot.assert_called()
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_sto_switches_away_from_default_player_dialog(
+    browser, player_frame, monkeypatch, queued
+):
+    from aniworld.models.common import common
+
+    _, page = browser
+    monkeypatch.setattr(captcha._local, "queue_id", 9 if queued else None)
+    monkeypatch.setattr(common, "_force_cancel_requested", lambda: False)
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_MANUAL", "0")
+    monkeypatch.setenv("ANIWORLD_CAPTCHA_TIMEOUT", "5")
+    default = "https://s.to/r?t=default"
+    requested = "https://s.to/r?t=requested"
+    page.evaluate.return_value = ["voe", "1", default]
+    page.goto.side_effect = lambda *a, **k: player_frame.commit(
+        player_frame.request(default)
+    )
+    dialog, close, option = Mock(), Mock(), Mock()
+    dialog.get_attribute.return_value = "playerPrepareModal"
+    # Bootstrap ignores the first dismissal while the modal is opening.
+    dialog.count.side_effect = lambda: int(close.evaluate.call_count < 2)
+    close.count.return_value = option.count.return_value = 1
+    option.is_visible.return_value = True
+
+    def locate(selector):
+        if selector.startswith("dialog"):
+            return dialog
+        if "data-bs-dismiss" in selector:
+            assert "#playerPrepareModal" in selector
+            return close
+        assert 'data-provider-name="Doodstream" i' in selector
+        assert 'data-language-id="1"' in selector
+        return option
+
+    def select(*args, **kwargs):
+        assert close.evaluate.call_count == 2
+        page.evaluate.return_value = ["doodstream", "1", requested]
+        start = player_frame.request(requested)
+        player_frame.commit(player_frame.request(PLAYER, redirected_from=start))
+
+    page.locator.side_effect = locate
+    option.evaluate.side_effect = select
+    advance = Mock()
+    monkeypatch.setattr(captcha._PlayerChallenge, "advance", advance)
+    assert captcha.wait_for_player(SOURCE, "Doodstream", "German Dub", "1") == PLAYER
+    advance.assert_not_called()
+    option.evaluate.assert_called_once()
+    option.click.assert_not_called()
+    close.click.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("current", "target_count", "dialog_count"),
+    [
+        (None, 1, 1),
+        (["doodstream", "1", "https://s.to/r?t=chosen"], 1, 1),
+        (["voe", "1", "https://s.to/r?t=default"], 0, 1),
+        (["voe", "1", "https://s.to/r?t=default"], 1, 2),
+    ],
+)
+def test_sto_leaves_dialog_open_without_a_clear_player_switch(
+    browser, current, target_count, dialog_count
+):
+    _, page = browser
+    page.evaluate.return_value = current
+    dialog, option, close = Mock(), Mock(), Mock()
+    dialog.count.return_value = dialog_count
+    dialog.get_attribute.return_value = "playerPrepareModal"
+    option.count.return_value = target_count
+    close.count.return_value = 1
+
+    def locate(selector):
+        if selector.startswith("dialog"):
+            return dialog
+        return close if "data-bs-dismiss" in selector else option
+
+    page.locator.side_effect = locate
+    captcha._select_player_option(page, "Doodstream", "1", [])
+    close.evaluate.assert_not_called()
+    close.click.assert_not_called()
+    option.evaluate.assert_not_called()
+    option.click.assert_not_called()
 
 
 @pytest.mark.parametrize("required_clicks", [1, 2, 3])
@@ -604,6 +691,7 @@ def test_player_retries_a_reset_language_once_before_opening_the_provider_menu(
     browser, required_clicks
 ):
     _, page = browser
+    page.url = "https://aniworld.to/anime/example/staffel-1/episode-1"
     dialog, language, menu, option = Mock(), Mock(), Mock(), Mock()
     dialog.count.return_value = 0
     option.count.return_value = 1

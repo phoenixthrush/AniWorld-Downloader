@@ -124,7 +124,7 @@ def _validate_response(response, requested_url):
 
     # /r can redirect to the selected video host. Its body belongs to another
     # provider and callers only need the final URL, so do not validate it here.
-    if not _HOST_RE.match(final_url):
+    if urlsplit(requested_url).path == "/r" and not _HOST_RE.match(final_url):
         raise_for_hoster_status(response)
         return response
 

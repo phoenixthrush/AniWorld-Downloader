@@ -53,7 +53,7 @@ def _doodstream_get(url, headers):
     """Fetch with Chrome's TLS fingerprint, which Cloudflare lets through."""
     # The hoster sometimes stalls a request without sending a byte while an
     # immediate retry answers in about a second.
-    for attempt in range(REQUEST_ATTEMPTS):
+    for attempt in range(1, REQUEST_ATTEMPTS + 1):
         try:
             resp = requests.get(
                 url,
@@ -67,9 +67,13 @@ def _doodstream_get(url, headers):
             )
             break
         except requests.exceptions.Timeout:
-            if attempt == REQUEST_ATTEMPTS - 1:
+            if attempt == REQUEST_ATTEMPTS:
                 raise
-            logger.debug(f"Doodstream request timed out, retrying: {url}")
+            logger.debug(
+                "Doodstream request timed out, retrying (attempt %d/%d)",
+                attempt + 1,
+                REQUEST_ATTEMPTS,
+            )
     resp.raise_for_status()
     return resp
 
