@@ -86,6 +86,7 @@ def library_check():
     if completeness.is_running():
         return jsonify({"error": "A completeness check is already running"}), 409
 
+    completeness.mark_started()
     threading.Thread(
         target=_run_check_quietly, name="aniworld-completeness", daemon=True
     ).start()

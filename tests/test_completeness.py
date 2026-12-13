@@ -11,6 +11,14 @@ import pytest
 from aniworld.web import completeness
 
 
+@pytest.fixture(autouse=True)
+def _no_pacing(monkeypatch):
+    # The real check waits between requests and before retries; tests stub the
+    # site, so they need not.
+    monkeypatch.setattr(completeness, "_REQUEST_INTERVAL", 0)
+    monkeypatch.setattr(completeness, "_RETRY_DELAYS", (0, 0))
+
+
 @pytest.mark.parametrize(
     "folder, keyword",
     [
@@ -41,8 +49,8 @@ def test_match_series_url_accepts_a_folder_that_belongs_to_the_title(monkeypatch
     assert reason is None
 
 
-def test_match_series_url_reports_no_match_when_titles_differ(monkeypatch):
-    # The folder uses an English alias the catalogue does not carry.
+def test_match_series_url_accepts_a_unique_title_containing_the_folder(monkeypatch):
+    # The folder uses the short name; the catalogue carries the full title.
     monkeypatch.setattr(
         completeness,
         "search_query",
@@ -53,9 +61,113 @@ def test_match_series_url_reports_no_match_when_titles_differ(monkeypatch):
             }
         ],
     )
+    monkeypatch.setattr(completeness, "normalize_url", lambda url: url)
+    url, _title, reason = completeness._match_series_url("Bunny Girl Senpai")
+    assert url == "https://aniworld.to/anime/stream/rascal"
+    assert reason is None
+
+
+def test_match_series_url_rejects_an_ambiguous_containing_title(monkeypatch):
+    monkeypatch.setattr(
+        completeness,
+        "search_query",
+        lambda kw: [
+            {"title": "Rascal Does Not Dream of Bunny Girl Senpai", "url": "a"},
+            {"title": "Bunny Girl Senpai: The Movie", "url": "b"},
+        ],
+    )
     url, _title, reason = completeness._match_series_url("Bunny Girl Senpai")
     assert url is None
     assert reason == "no-match"
+
+
+def test_match_series_url_reports_no_match_when_titles_differ(monkeypatch):
+    monkeypatch.setattr(
+        completeness,
+        "search_query",
+        lambda kw: [{"title": "Something Else Entirely", "url": "x"}],
+    )
+    url, _title, reason = completeness._match_series_url("Bunny Girl Senpai")
+    assert url is None
+    assert reason == "no-match"
+
+
+@pytest.mark.parametrize(
+    "folder, title",
+    [
+        (
+            "And You Thought There Is Never a Girl Online_",
+            "And you thought there is never a girl online?",
+        ),
+        (
+            "Arifureta - From Commonplace to World's Strongest",
+            "Arifureta: From Commonplace to World's Strongest",
+        ),
+        (
+            "Danmachi; Is It Wrong to Try to Pick Up Girls in a Dungeon",
+            "Danmachi: Is It Wrong to Try to Pick Up Girls in a Dungeon?",
+        ),
+        ("Dagashi.Kashi", "Dagashi Kashi"),
+        ("Don\u2019t Toy With Me, Miss Nagatoro", "Don't Toy With Me, Miss Nagatoro"),
+    ],
+)
+def test_match_series_url_ignores_punctuation_other_tools_change(
+    monkeypatch, folder, title
+):
+    monkeypatch.setattr(
+        completeness, "search_query", lambda kw: [{"title": title, "url": "u"}]
+    )
+    monkeypatch.setattr(completeness, "normalize_url", lambda url: url)
+    url, matched, reason = completeness._match_series_url(folder)
+    assert (url, matched, reason) == ("u", title, None)
+
+
+def test_search_keywords_try_separators_and_the_head():
+    assert completeness._search_keywords("Danmachi; Is It Wrong") == [
+        "Danmachi; Is It Wrong",
+        "Danmachi Is It Wrong",
+        "Danmachi",
+    ]
+    assert completeness._search_keywords("Dagashi.Kashi") == [
+        "Dagashi.Kashi",
+        "Dagashi Kashi",
+    ]
+    assert completeness._search_keywords("Blood Lad (2013)") == ["Blood Lad"]
+
+
+def test_match_series_url_falls_back_to_the_next_keyword(monkeypatch):
+    seen = []
+
+    def search(kw):
+        seen.append(kw)
+        return [{"title": "Dagashi Kashi", "url": "u"}] if kw == "Dagashi Kashi" else []
+
+    monkeypatch.setattr(completeness, "search_query", search)
+    monkeypatch.setattr(completeness, "normalize_url", lambda url: url)
+    assert completeness._match_series_url("Dagashi.Kashi")[0] == "u"
+    assert seen == ["Dagashi.Kashi", "Dagashi Kashi"]
+
+
+def test_search_is_retried_after_a_failure(monkeypatch):
+    calls = []
+
+    def flaky(kw):
+        calls.append(kw)
+        if len(calls) < 3:
+            raise RuntimeError("refused")
+        return [{"title": "Blood Lad", "url": "u"}]
+
+    monkeypatch.setattr(completeness, "search_query", flaky)
+    monkeypatch.setattr(completeness, "normalize_url", lambda url: url)
+    assert completeness._match_series_url("Blood Lad")[0] == "u"
+    assert len(calls) == 3
+
+
+def test_mark_started_reports_running_before_the_thread_does():
+    completeness._state.update(running=False, report={"old": True}, progress=None)
+    completeness.mark_started()
+    assert completeness.state()["running"] is True
+    completeness._state["running"] = False
 
 
 def test_match_series_url_reports_search_failure(monkeypatch):
@@ -133,3 +245,27 @@ def test_run_check_builds_a_report(monkeypatch, tmp_path):
     assert by_folder["Complete Show"]["status"] == "complete"
     assert by_folder["Partial Show"]["missing"] == 2
     assert by_folder["Unknown Show"]["status"] == "no-match"
+
+
+def test_run_check_leaves_out_folders_without_episode_files(monkeypatch, tmp_path):
+    show, empty = tmp_path / "Blood Lad", tmp_path / "incomplete"
+    show.mkdir()
+    empty.mkdir()
+    monkeypatch.setattr(
+        completeness, "_title_folders", lambda: [(show, "Default"), (empty, "Default")]
+    )
+    monkeypatch.setattr(
+        completeness,
+        "episode_files_in_folder",
+        lambda folder: {(1, 1)} if folder == show else {},
+    )
+    searched = []
+    monkeypatch.setattr(
+        completeness,
+        "_match_series_url",
+        lambda name: searched.append(name) or ("u", name, None),
+    )
+    monkeypatch.setattr(completeness, "_coverage", lambda url, have: (1, []))
+    report = completeness.run_check()
+    assert [r["folder"] for r in report["results"]] == ["Blood Lad"]
+    assert searched == ["Blood Lad"]

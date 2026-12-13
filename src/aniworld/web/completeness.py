@@ -14,6 +14,8 @@ final report.
 
 import re
 import threading
+import time
+import unicodedata
 
 from ..logger import get_logger
 from ..models.common.numbering import downloaded_episode_owners
@@ -28,6 +30,18 @@ logger = get_logger(__name__)
 # Dropped before searching so "Naruto (2002) [imdbid-tt0409591]" searches for
 # "Naruto".
 _DECORATION = re.compile(r"\s*[([{].*$")
+# What other tools put where a title has characters a filesystem dislikes:
+# "Dagashi.Kashi", "Online_" for "Online?", "Danmachi; Is It..." for "Danmachi:".
+_SEPARATORS = re.compile(r"[._;]+|\s+-\s+")
+
+# Seconds between two requests to the site. A library-wide check otherwise
+# fires a search and the season scrapes for every folder back to back, and the
+# site starts refusing after a few dozen.
+_REQUEST_INTERVAL = 1.5
+# Pauses before retrying a search that failed.
+_RETRY_DELAYS = (5, 15)
+_request_lock = threading.Lock()
+_last_request = 0.0
 
 _run_lock = threading.Lock()
 _state_lock = threading.Lock()
@@ -43,27 +57,101 @@ def _search_keyword(folder_name):
     return cleaned or folder_name.strip()
 
 
+def _search_keywords(folder_name):
+    """Search terms to try in order: as named, separators as spaces, head only."""
+    base = _search_keyword(folder_name)
+    spaced = " ".join(_SEPARATORS.sub(" ", base).split())
+    head = re.split(r"\s+-\s+|[;:]", base, maxsplit=1)[0]
+    head = " ".join(_SEPARATORS.sub(" ", head).split())
+    keywords = []
+    for keyword in (base, spaced, head):
+        if keyword and keyword not in keywords:
+            keywords.append(keyword)
+    return keywords
+
+
+def _loose_key(text):
+    """Letters and digits only, so "Online_" and "Online?" compare equal."""
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "", text.lower().replace("&", "and"))
+
+
+def _pace():
+    """Wait until the last request to the site is _REQUEST_INTERVAL ago."""
+    global _last_request
+    with _request_lock:
+        wait = _last_request + _REQUEST_INTERVAL - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_request = time.monotonic()
+
+
+def _search(keyword):
+    """search_query with pacing, retried after a pause when it fails."""
+    error = None
+    for delay in (0, *_RETRY_DELAYS):
+        if delay:
+            time.sleep(delay)
+        _pace()
+        try:
+            return search_query(keyword)
+        except Exception as exc:
+            error = exc
+            logger.info("completeness: search for %r failed: %s", keyword, exc)
+    raise error
+
+
+def _pick(folder_name, results):
+    """(title, url) of the result this folder holds, or None.
+
+    The library's own strict match wins. Failing that, a result whose title
+    equals the folder name once punctuation is ignored, and then one whose title
+    contains it ("Bunny Girl Senpai" in "Rascal Does Not Dream of Bunny Girl
+    Senpai"); each only when exactly one result qualifies, so a vague hit never
+    pulls a wrong series into the report.
+    """
+    candidates = []
+    for result in results or []:
+        title = (result.get("title") or result.get("name") or "").strip()
+        url = result.get("url") or ""
+        if title and url:
+            candidates.append((title, url))
+    for title, url in candidates:
+        if folder_matches_title(folder_name, title):
+            return title, url
+    key = _loose_key(_search_keyword(folder_name))
+    if len(key) < 4:
+        return None
+    equal = [c for c in candidates if _loose_key(c[0]) == key]
+    if len(equal) == 1:
+        return equal[0]
+    if len(key) >= 6:
+        inside = [c for c in candidates if key in _loose_key(c[0])]
+        if len(inside) == 1:
+            return inside[0]
+    return None
+
+
 def _match_series_url(folder_name):
     """Best aniworld.to series for a folder.
 
     Returns ``(series_url, matched_title, None)`` on a hit, or
-    ``(None, None, reason)`` when nothing matched or the search failed. Only a
-    result whose title the folder actually belongs to counts, so a vague search
-    hit never pulls a wrong series into the report.
+    ``(None, None, reason)`` when nothing matched or the search failed. Tries
+    the folder name as is, then with separators as spaces, then only the part
+    before a subtitle, stopping at the first hit.
     """
-    keyword = _search_keyword(folder_name)
-    try:
-        results = search_query(keyword)
-    except Exception as exc:
-        logger.info("completeness: search failed for %r: %s", keyword, exc)
-        return None, None, "search-failed"
-
-    for result in results or []:
-        title = (result.get("title") or result.get("name") or "").strip()
-        url = result.get("url") or ""
-        if url and title and folder_matches_title(folder_name, title):
+    failed = False
+    for keyword in _search_keywords(folder_name):
+        try:
+            results = _search(keyword)
+        except Exception:
+            failed = True
+            continue
+        hit = _pick(folder_name, results)
+        if hit:
+            title, url = hit
             return normalize_url(url), title, None
-    return None, None, "no-match"
+    return None, None, "search-failed" if failed else "no-match"
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +165,7 @@ def _coverage(series_url, have):
     ``downloaded_episode_owners`` so absolute vs seasonal numbering lines up the
     same way it does for the "already downloaded" badge and for AutoSync.
     """
+    _pace()
     series = resolve_provider(series_url).series_cls(url=series_url)
     total = 0
     missing = []
@@ -119,13 +208,15 @@ def _title_folders():
 # Running a check
 # ---------------------------------------------------------------------------
 def _check_folder(folder, where):
-    """One report row for a single title folder. Never raises."""
+    """One report row for a single title folder, None to leave it out. Never raises."""
     row = {"folder": folder.name, "where": where, "have": 0}
     try:
         have = episode_files_in_folder(folder)
     except Exception as exc:  # pragma: no cover - disk read guard
         return {**row, "status": "error", "reason": str(exc)[:200]}
     row["have"] = len(have)
+    if not have:
+        return None  # no episode files: not a title folder (or nothing to compare)
 
     series_url, matched_title, reason = _match_series_url(folder.name)
     if not series_url:
@@ -163,7 +254,9 @@ def run_check(limit=None):
 
         rows = []
         for index, (folder, where) in enumerate(folders, start=1):
-            rows.append(_check_folder(folder, where))
+            row = _check_folder(folder, where)
+            if row is not None:
+                rows.append(row)
             with _state_lock:
                 _state["progress"] = {"done": index, "total": len(folders)}
 
@@ -191,6 +284,14 @@ def run_check(limit=None):
         with _state_lock:
             _state["running"] = False
         _run_lock.release()
+
+
+def mark_started():
+    """Flag a run as started before its thread does, so the first status poll
+    right after the request does not see the previous report as the result."""
+    with _state_lock:
+        _state["running"] = True
+        _state["progress"] = {"done": 0, "total": 0}
 
 
 def is_running():
