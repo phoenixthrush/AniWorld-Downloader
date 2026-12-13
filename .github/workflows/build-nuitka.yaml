@@ -1,67 +1,146 @@
-name: Build Executable with Nuitka
+name: Build executables with Nuitka
 
 on:
   release:
     types: [published]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build ${{ matrix.asset }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04, windows-latest]
+        include:
+          # Keep the Linux x64 build compatible with older CPUs (#407).
+          - os: ubuntu-24.04
+            asset: aniworld-linux-x64
+          - os: ubuntu-24.04-arm
+            asset: aniworld-linux-arm64
+          - os: macos-latest
+            asset: aniworld-macos-arm64.tar.gz
+          - os: macos-26-intel
+            asset: aniworld-macos-x64.tar.gz
+          - os: windows-latest
+            asset: aniworld-windows-x64.exe
 
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
-
     steps:
-      - name: Check-out repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - name: Setup Python
-        uses: actions/setup-python@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-          cache: 'pip'
+          check-latest: true
+          cache: pip
 
-      - name: Install your Dependencies
-        run: |
-          pip install imageio ".[epub]"
+      - name: Install dependencies
+        run: python -m pip install --upgrade "nuitka[onefile,icon-conversion]" ".[epub]"
 
-      - name: Build Executable with Nuitka
-        uses: Nuitka/Nuitka-Action@main
-        with:
-          nuitka-version: main
-          script-name: src/aniworld
+      - name: Build with Nuitka
+        run: python -m nuitka --output-dir=build --report=compilation-report.xml src/aniworld
 
-      - name: Upload Artifacts
+      - name: Upload compilation report
+        if: always() && hashFiles('compilation-report.xml') != ''
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ runner.os }} Build
-          include-hidden-files: true
-          path: |
-            build/AniWorldDownloader.exe
-            build/AniWorldDownloader
-            build/aniworld.app/**/*
+          name: report-${{ matrix.asset }}
+          path: compilation-report.xml
 
-      - name: Prepare Release Assets
+      - name: Smoke-test and package executable
         shell: bash
+        working-directory: build
+        timeout-minutes: 2
+        env:
+          ASSET: ${{ matrix.asset }}
         run: |
-          cd build || exit 0
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            tar -czf AniWorldDownloader-macOS.tar.gz aniworld.app 2>/dev/null || echo "No aniworld.app found"
-          elif [ "${{ runner.os }}" = "Windows" ]; then
-            mv AniWorldDownloader.exe AniWorldDownloader-Windows.exe 2>/dev/null || mv aniworld.exe AniWorldDownloader-Windows.exe 2>/dev/null || echo "No exe found"
-          else
-            mv AniWorldDownloader AniWorldDownloader-Linux 2>/dev/null || mv aniworld AniWorldDownloader-Linux 2>/dev/null || echo "No linux bin found"
+          binary="$ASSET"
+          case "$RUNNER_OS" in
+            Linux)   mv AniWorldDownloader "$ASSET" ;;
+            Windows) mv AniWorldDownloader.exe "$ASSET" ;;
+            macOS)
+              binary=aniworld.app/Contents/MacOS/AniWorldDownloader
+              case "$ASSET" in
+                *-arm64.tar.gz) lipo "$binary" -verify_arch arm64 ;;
+                *-x64.tar.gz)   lipo "$binary" -verify_arch x86_64 ;;
+              esac
+              ;;
+          esac
+
+          version=$(python -c 'from importlib.metadata import version; print(version("aniworld"))')
+          "./$binary" --version | grep -F "AniWorld-Downloader v.$version "
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            tar -czf "$ASSET" aniworld.app
           fi
 
-      - name: Upload to GitHub Release
+      - name: Upload release asset
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: build/${{ matrix.asset }}
+          if-no-files-found: error
+          compression-level: 0
+
+  windows-arm:
+    name: Test Windows x64 executable on ARM64
+    needs: build
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: aniworld-windows-x64.exe
+
+      - name: Smoke-test under x64 emulation
+        timeout-minutes: 2
+        run: .\aniworld-windows-x64.exe --version
+
+  release:
+    name: Verify and publish binaries
+    needs: [build, windows-arm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: aniworld-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify architectures and generate checksums
+        shell: bash
+        working-directory: dist
+        run: |
+          file aniworld-linux-x64 | grep -E 'ELF 64-bit.*x86-64'
+          file aniworld-linux-arm64 | grep -E 'ELF 64-bit.*aarch64'
+          file aniworld-windows-x64.exe | grep -E 'PE32\+.*x86-64'
+
+          # A new runner or linker can raise the CPU requirement even without -march.
+          notes=$(readelf --notes aniworld-linux-x64)
+          if grep -E 'x86 ISA needed:.*x86-64-v[34]' <<< "$notes"; then
+            echo "::error::Linux x64 requires newer CPU instructions than expected (#407)"
+            exit 1
+          fi
+
+          sha256sum aniworld-linux-{arm64,x64} aniworld-macos-{arm64,x64}.tar.gz \
+            aniworld-windows-x64.exe > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Upload checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload binaries and checksums to GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v3
         with:
+          fail_on_unmatched_files: true
           files: |
-            build/AniWorldDownloader-Windows.exe
-            build/AniWorldDownloader-Linux
-            build/AniWorldDownloader-macOS.tar.gz
+            dist/aniworld-*
+            dist/SHA256SUMS.txt
