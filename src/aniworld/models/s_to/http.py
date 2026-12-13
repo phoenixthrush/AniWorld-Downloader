@@ -16,10 +16,18 @@ from urllib3.exceptions import InsecureRequestWarning
 
 try:
     from ...config import GLOBAL_SESSION, STO_DOMAINS, STO_HOST_RE, STO_IP
-    from ..common.http import PlayerLinkGone, raise_for_gone_player_link
+    from ..common.http import (
+        PlayerLinkGone,
+        raise_for_gone_player_link,
+        raise_for_hoster_status,
+    )
 except ImportError:
     from aniworld.config import GLOBAL_SESSION, STO_DOMAINS, STO_HOST_RE, STO_IP
-    from aniworld.models.common.http import PlayerLinkGone, raise_for_gone_player_link
+    from aniworld.models.common.http import (
+        PlayerLinkGone,
+        raise_for_gone_player_link,
+        raise_for_hoster_status,
+    )
 
 warnings.simplefilter("ignore", InsecureRequestWarning)
 
@@ -112,13 +120,15 @@ def response_text(response, url):
 
 def _validate_response(response, requested_url):
     raise_for_gone_player_link(response, requested_url)
-    response.raise_for_status()
     final_url = str(getattr(response, "url", "") or requested_url)
 
     # /r can redirect to the selected video host. Its body belongs to another
     # provider and callers only need the final URL, so do not validate it here.
-    if not _HOST_RE.match(final_url):
+    if urlsplit(requested_url).path == "/r" and not _HOST_RE.match(final_url):
+        raise_for_hoster_status(response)
         return response
+
+    response.raise_for_status()
 
     text = response_text(response, requested_url)
     lower = text[:20000].lower()

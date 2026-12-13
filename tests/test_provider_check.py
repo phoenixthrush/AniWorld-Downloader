@@ -74,6 +74,22 @@ def test_guarded_returns_before_a_stuck_call_finishes(monkeypatch):
         release.set()
 
 
+def test_doodstream_check_allows_both_requests_to_retry(monkeypatch):
+    from aniworld.extractors.provider import doodstream
+
+    limits = []
+
+    def capture(fn, url, *, timeout):
+        limits.append(timeout)
+        return "sample", None
+
+    monkeypatch.setattr(checks, "guarded", capture)
+    checks.check("direct link", checks.extractors()["doodstream"]["direct"], "sample")
+    checks.check("stream", lambda url: url, "sample")
+    assert limits[0] > 2 * doodstream.REQUEST_ATTEMPTS * doodstream.REQUEST_TIMEOUT
+    assert limits[1] == checks.TIMEOUT
+
+
 def test_guarded_keeps_the_original_exception():
     error = ValueError("sample failure")
 

@@ -762,15 +762,46 @@ def _player_selection(page):
 
 def _select_player_option(page, provider, language_id, clicked):
     """Choose one visible player control per poll, letting the site update first."""
-    if page.locator(
+    from ..config import is_sto_host
+
+    sto = is_sto_host(page.url)
+    dialogs = page.locator(
         'dialog[open]:visible, [aria-modal="true"]:visible, .modal.show:visible'
-    ).count():
+    )
+    dialog_count = dialogs.count()
+    if dialog_count and (
+        not sto
+        or dialog_count != 1
+        or dialogs.get_attribute("id", timeout=500) != "playerPrepareModal"
+    ):
         return
     option = page.locator(
         f"button[data-play-url][data-provider-name={json.dumps(provider)} i]"
         f"[data-language-id={json.dumps(language_id)}]:enabled"
+        + ('[type="button"]' if sto else "")
     )
     if option.count() != 1:
+        return
+
+    if dialog_count:
+        # SerienStream can open the default player's dialog before we select
+        # a host. Dismiss it only for a known, visible alternative. Bootstrap
+        # can ignore a dismissal during the opening transition, so retry once.
+        choice = _player_selection(page)
+        if (
+            not choice
+            or choice[:2] == (provider.lower(), language_id)
+            or not option.is_visible()
+            or clicked.count("dismiss") >= 2
+        ):
+            return
+        close = page.locator(
+            '#playerPrepareModal.show button.btn-close[type="button"]'
+            '[data-bs-dismiss="modal"]:visible:enabled'
+        )
+        if close.count() == 1:
+            close.evaluate("button => button.click()", timeout=500)
+            clicked.append("dismiss")
         return
 
     # SerienStream shows the buttons directly. AniWorld filters its dropdown by track.
@@ -791,7 +822,11 @@ def _select_player_option(page, provider, language_id, clicked):
     # control once, while the requested language is still inactive.
     retry_language = step == "language" and clicked == ["language"]
     if (step not in clicked or retry_language) and control.is_visible():
-        control.click(timeout=500)
+        if sto and step == "provider":
+            # Use the button's own handler, as for Weiter, to avoid ad overlays.
+            control.evaluate("button => button.click()", timeout=500)
+        else:
+            control.click(timeout=500)
         clicked.append(step)
 
 

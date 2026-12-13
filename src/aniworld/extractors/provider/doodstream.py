@@ -22,6 +22,7 @@ RANDOM_STRING_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234
 PASS_MD5_PATTERN = r"\$\.get\('([^']*\/pass_md5\/[^']*)'"
 TOKEN_PATTERN = r"token=([a-zA-Z0-9]+)"
 REQUEST_TIMEOUT = 15
+REQUEST_ATTEMPTS = 3
 
 
 # -----------------------------
@@ -50,16 +51,29 @@ def _generate_random_string(length=10):
 
 def _doodstream_get(url, headers):
     """Fetch with Chrome's TLS fingerprint, which Cloudflare lets through."""
-    resp = requests.get(
-        url,
-        headers=headers,
-        impersonate="chrome",
-        timeout=REQUEST_TIMEOUT,
-        curl_options={
-            CurlOpt.PROTOCOLS_STR: "https",
-            CurlOpt.REDIR_PROTOCOLS_STR: "https",
-        },
-    )
+    # The hoster sometimes stalls a request without sending a byte while an
+    # immediate retry answers in about a second.
+    for attempt in range(1, REQUEST_ATTEMPTS + 1):
+        try:
+            resp = requests.get(
+                url,
+                headers=headers,
+                impersonate="chrome",
+                timeout=REQUEST_TIMEOUT,
+                curl_options={
+                    CurlOpt.PROTOCOLS_STR: "https",
+                    CurlOpt.REDIR_PROTOCOLS_STR: "https",
+                },
+            )
+            break
+        except requests.exceptions.Timeout:
+            if attempt == REQUEST_ATTEMPTS:
+                raise
+            logger.debug(
+                "Doodstream request timed out, retrying (attempt %d/%d)",
+                attempt + 1,
+                REQUEST_ATTEMPTS,
+            )
     resp.raise_for_status()
     return resp
 

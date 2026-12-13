@@ -15,6 +15,7 @@ try:
 except ImportError:
     from aniworld.config import GLOBAL_SESSION, new_http_session
 
+_CHALLENGE_STATUSES = (403, 429, 503)
 _CAPTCHA_HINTS = (
     "cf-challenge",
     "captcha",
@@ -41,6 +42,21 @@ class PlayerVerificationTimeout(TimeoutError):
     """The user did not complete verification within the manual wait."""
 
 
+def raise_for_hoster_status(response):
+    """Raise for a hoster's HTTP error, except its Cloudflare bot challenge.
+
+    Callers only need the hoster's URL. A challenge (e.g. Doodstream's 403 to
+    this session) says nothing about the video, and the extractor fetches the
+    page itself with a client the hoster accepts.
+    """
+    if (
+        getattr(response, "status_code", None) in _CHALLENGE_STATUSES
+        and response.headers.get("cf-mitigated") == "challenge"
+    ):
+        return
+    response.raise_for_status()
+
+
 def raise_for_gone_player_link(response, requested_url):
     """Distinguish a gone first-party player link from a hoster's HTTP error."""
     if getattr(response, "status_code", None) != 410:
@@ -49,6 +65,15 @@ def raise_for_gone_player_link(response, requested_url):
     final = urlsplit(response.url or requested_url)
     if requested.path == final.path == "/r" and requested.hostname == final.hostname:
         raise PlayerLinkGone("The site's player link is no longer available (HTTP 410)")
+
+
+def _is_external_hoster(url, site_hosts):
+    target = urlsplit(url)
+    return (
+        target.scheme in {"http", "https"}
+        and target.hostname is not None
+        and target.hostname.removeprefix("www.") not in site_hosts
+    )
 
 
 def get_saved_login_player(redirect_url, *, host, site_hosts, hoster_timeout=15):
@@ -76,14 +101,13 @@ def get_saved_login_player(redirect_url, *, host, site_hosts, hoster_timeout=15)
     location = response.headers.get("Location") if response.is_redirect else None
     if location:
         hoster_url = urljoin(redirect_url, location)
-        target = urlsplit(hoster_url)
-        if (
-            target.scheme in {"http", "https"}
-            and target.hostname
-            and target.hostname.removeprefix("www.") not in site_hosts
-        ):
+        if _is_external_hoster(hoster_url, site_hosts):
             response = GLOBAL_SESSION.get(hoster_url, timeout=hoster_timeout)
-            response.raise_for_status()
+            # A redirect back to the site can still need player verification.
+            if _is_external_hoster(str(response.url or ""), site_hosts):
+                raise_for_hoster_status(response)
+            else:
+                response.raise_for_status()
             return response
     raise CaptchaRequired(
         f"{host} did not return a hoster for the saved login. "
@@ -97,7 +121,7 @@ def get_session():
 
 
 def is_captcha_page(html, status_code=200):
-    if status_code in (403, 429, 503):
+    if status_code in _CHALLENGE_STATUSES:
         return True
     lowered = (html or "")[:4000].lower()
     return any(hint in lowered for hint in _CAPTCHA_HINTS)

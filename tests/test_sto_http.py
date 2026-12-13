@@ -6,8 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 from niquests import Response
+from niquests.exceptions import HTTPError
 
-from aniworld.config import GLOBAL_SESSION, STO_DOMAINS, STO_IP
+from aniworld.config import GLOBAL_SESSION, STO_ALL_HOSTS, STO_DOMAINS, STO_IP
 from aniworld.config import Audio as SharedAudio
 from aniworld.config import Subtitles as SharedSubtitles
 from aniworld.models.common import http as common_http
@@ -46,6 +47,74 @@ def reset_active_host():
     http._active_idx = 0
     yield
     http._active_idx = previous
+
+
+def test_hoster_challenge_after_player_redirect_keeps_the_hoster_url():
+    hoster = "https://playmogo.com/e/sample"
+    blocked = SimpleNamespace(
+        text="Just a moment...",
+        status_code=403,
+        url=hoster,
+        headers={"cf-mitigated": "challenge"},
+        raise_for_status=Mock(side_effect=RuntimeError("HTTP 403")),
+    )
+    session = Mock(get=Mock(return_value=blocked))
+
+    response = http.sto_get(f"https://{STO_DOMAINS[0]}/r?t=x", session=session)
+
+    assert response.url == hoster
+    session.get.assert_called_once()
+
+
+def test_external_challenge_on_series_page_tries_next_mirror():
+    blocked = Response()
+    blocked.url = "https://playmogo.com/e/sample"
+    blocked.status_code = 403
+    blocked.headers["cf-mitigated"] = "challenge"
+    page = SimpleNamespace(
+        url=f"https://{STO_DOMAINS[1]}/serie/example",
+        text="<html>working</html>",
+        status_code=200,
+        raise_for_status=Mock(),
+    )
+    session = Mock(get=Mock(side_effect=[blocked, page]))
+
+    assert (
+        http.sto_get(f"https://{STO_DOMAINS[0]}/serie/example", session=session) is page
+    )
+    assert session.get.call_args.args == (page.url,)
+    assert http.sto_host() == STO_DOMAINS[1]
+
+
+@pytest.mark.parametrize(
+    "final_host", ["playmogo.com", "www.serienstream.to", "serienstream.cx", STO_IP]
+)
+def test_saved_login_challenge_checks_final_host(monkeypatch, final_host):
+    monkeypatch.setenv("ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN", "test-token")
+    redirect = Response()
+    redirect.url = "https://serienstream.to/r?t=placeholder"
+    redirect.status_code = 302
+    redirect.headers["Location"] = "https://myvidplay.com/e/sample"
+    account = Mock(get=Mock(return_value=redirect))
+    monkeypatch.setattr(
+        common_http, "new_http_session", lambda headers: nullcontext(account)
+    )
+    blocked = Response()
+    blocked.url = f"https://{final_host}/e/sample"
+    blocked.status_code = 403
+    blocked.headers["cf-mitigated"] = "challenge"
+    monkeypatch.setattr(GLOBAL_SESSION, "get", Mock(return_value=blocked))
+
+    def resolve():
+        return common_http.get_saved_login_player(
+            redirect.url, host="serienstream.to", site_hosts=STO_ALL_HOSTS
+        )
+
+    if final_host == "playmogo.com":
+        assert resolve() is blocked
+    else:
+        with pytest.raises(HTTPError, match="403"):
+            resolve()
 
 
 def test_empty_response_falls_back_to_next_domain():

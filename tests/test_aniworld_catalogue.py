@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from niquests import Response
+from niquests.exceptions import HTTPError
 
 from aniworld import search
 from aniworld.config import GLOBAL_SESSION
@@ -154,7 +155,8 @@ def test_current_episode_hoster_buttons_and_verification(monkeypatch):
     assert len(player_calls) == 2
 
 
-def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
+@pytest.mark.parametrize("saved_login", [False, True], ids=["guest", "saved-login"])
+def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch, saved_login):
     episode_url = f"{SERIES}/staffel-1/episode-1"
     redirect = "https://aniworld.to/r?t=placeholder"
     embed = "https://voe.sx/e/sample"
@@ -165,6 +167,18 @@ def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
         '<button data-play-url="/r?t=placeholder"'
         ' data-provider-name="VOE" data-language-id="1"></button>'
     )
+    if saved_login:
+        monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "test-token")
+        response = Response()
+        response.url = redirect
+        response.status_code = 302
+        response.headers["Location"] = embed
+        account = Mock(get=Mock(return_value=response))
+        monkeypatch.setattr(
+            http, "new_http_session", lambda headers: nullcontext(account)
+        )
+
+    # The hoster can redirect the signed-in request back to a player bridge.
     monkeypatch.setattr(
         GLOBAL_SESSION,
         "get",
@@ -180,6 +194,44 @@ def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch):
     assert episode.provider_url == embed
     assert episode.provider_url == embed
     assert calls == [(episode_url, "VOE", "German Dub", "1")]
+
+
+CHALLENGE = {"cf-mitigated": "challenge"}
+
+
+@pytest.mark.parametrize(
+    ("final_url", "status", "headers", "resolves"),
+    [
+        ("https://playmogo.com/e/sample", 403, CHALLENGE, True),
+        ("https://playmogo.com/e/sample", 403, {}, False),
+        ("https://playmogo.com/e/sample", 410, CHALLENGE, False),
+        ("https://aniworld.to/r?t=x", 403, CHALLENGE, False),
+    ],
+    ids=["hoster-challenge", "hoster-error", "hoster-gone", "aniworld-challenge"],
+)
+def test_only_a_hoster_challenge_passes_the_player_redirect(
+    monkeypatch, final_url, status, headers, resolves
+):
+    episode = AniworldEpisode(
+        f"{SERIES}/staffel-1/episode-1",
+        selected_language="German Dub",
+        selected_provider="Doodstream",
+    )
+    episode._AniworldEpisode__html = (
+        '<button data-play-url="/r?t=x"'
+        ' data-provider-name="Doodstream" data-language-id="1"></button>'
+    )
+
+    response = Response()
+    response.url = final_url
+    response.status_code = status
+    response.headers.update(headers)
+    monkeypatch.setattr(GLOBAL_SESSION, "get", Mock(return_value=response))
+    if resolves:
+        assert episode.provider_url == final_url
+    else:
+        with pytest.raises(HTTPError, match=str(status)):
+            _ = episode.provider_url
 
 
 @pytest.mark.parametrize(
