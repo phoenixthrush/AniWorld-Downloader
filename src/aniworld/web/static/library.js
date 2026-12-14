@@ -329,11 +329,30 @@
     return labels[status] || status;
   }
 
+  function checkWaitingNote(row) {
+    const parts = [];
+    if (row.waiting) {
+      parts.push(
+        t("library.check_waiting_n", "{n} not out in {lang} yet")
+          .replace("{n}", row.waiting)
+          .replace("{lang}", esc((row.languages || []).join(", ")))
+      );
+    }
+    if (row.unreleased) {
+      parts.push(
+        t("library.check_unreleased_n", "{n} not aired yet").replace("{n}", row.unreleased)
+      );
+    }
+    return parts.join(" · ");
+  }
+
   function checkRowDetail(row) {
     if (row.status === "incomplete") {
+      const waiting = checkWaitingNote(row);
       return (
         `${row.have}/${row.online_total} ${t("library.episodes", "ep")} · ` +
-        t("library.check_missing_n", "{n} missing").replace("{n}", row.missing)
+        t("library.check_missing_n", "{n} missing").replace("{n}", row.missing) +
+        (waiting ? ` · ${waiting}` : "")
       );
     }
     if (row.status === "no-match" || row.status === "search-failed") {
@@ -358,7 +377,14 @@
         .replace("{complete}", report.complete)
         .replace("{incomplete}", report.incomplete)
         .replace("{missing}", report.missing_episodes)
-        .replace("{unmatched}", report.unmatched);
+        .replace("{unmatched}", report.unmatched) +
+        (report.waiting_episodes
+          ? " · " +
+            t("library.check_summary_waiting", "{n} waiting for their language").replace(
+              "{n}",
+              report.waiting_episodes
+            )
+          : "");
     } else {
       checkSummary.textContent = "";
     }

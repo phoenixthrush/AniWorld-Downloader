@@ -202,7 +202,76 @@ def test_coverage_counts_missing_episodes(monkeypatch):
         "https://aniworld.to/anime/stream/x", have=set()
     )
     assert total == 3
-    assert missing == ["s1e3"]
+    assert missing == {"s1e3": None}
+
+
+def test_coverage_keeps_the_languages_each_missing_episode_is_out_in(monkeypatch):
+    season = _season(["e10", "e11", "e12"])
+    season.episode_languages = {
+        "e10": ("German Dub", "German Sub"),
+        "e11": ("German Sub", "English Sub"),
+        "e12": (),
+    }
+    series = SimpleNamespace(seasons=[season])
+    monkeypatch.setattr(
+        completeness,
+        "resolve_provider",
+        lambda url: SimpleNamespace(series_cls=lambda url: series),
+    )
+    monkeypatch.setattr(
+        completeness,
+        "downloaded_episode_owners",
+        lambda episodes, have, strict=False: {},
+    )
+    _total, missing = completeness._coverage(
+        "https://aniworld.to/anime/stream/y", set()
+    )
+    assert missing == {
+        "e10": ["German Dub", "German Sub"],
+        "e11": ["German Sub", "English Sub"],
+        "e12": [],
+    }
+
+
+def test_split_by_language_holds_back_a_dub_that_is_not_out_yet():
+    missing = {
+        "e10": ["German Dub", "German Sub"],
+        "e11": ["German Sub", "English Sub"],
+        "e12": [],
+        "e13": None,
+    }
+    loadable, waiting, unreleased = completeness.split_by_language(
+        missing, {"German Dub"}
+    )
+    assert loadable == ["e10", "e13"]
+    assert waiting == ["e11"]
+    assert unreleased == ["e12"]
+    # Someone who keeps the subtitled version gets e11 right away
+    loadable, waiting, _ = completeness.split_by_language(missing, {"German Sub"})
+    assert loadable == ["e10", "e11", "e13"] and waiting == []
+
+
+def test_a_series_waiting_only_for_its_dub_counts_as_complete(monkeypatch, tmp_path):
+    folder = tmp_path / "Firefly Wedding"
+    folder.mkdir()
+    monkeypatch.setattr(completeness, "episode_files_in_folder", lambda f: {(1, 1)})
+    monkeypatch.setattr(
+        completeness,
+        "_match_series_url",
+        lambda name: ("https://aniworld.to/anime/stream/ff", name, None),
+    )
+    monkeypatch.setattr(
+        completeness,
+        "_coverage",
+        lambda url, have: (12, {"e8": ["German Sub"], "e11": []}),
+    )
+    monkeypatch.setattr(
+        completeness, "_folder_languages", lambda folder: {"German Dub"}
+    )
+    row = completeness._check_folder(folder, "Default")
+    assert row["status"] == "complete"
+    assert (row["missing"], row["waiting"], row["unreleased"]) == (0, 1, 1)
+    assert row["missing_episodes"] == []
 
 
 def test_run_check_builds_a_report(monkeypatch, tmp_path):
