@@ -1255,28 +1255,23 @@ def _download_hls_manual(
         )
     )
 
+    from .hls import _ProgressTracker
+
     total = len(segments)
+    tracker = _ProgressTracker(total, label)
     ep = os.path.splitext(label)[0] if label else ""
     logger.debug(f"[DOWNLOADING] {ep} via manual HLS ({total} segments)")
     try:
         with open(temp_ts, "wb") as out:
-            for index, (seg_url, byte_range) in enumerate(segments, start=1):
-                out.write(
+            for seg_url, byte_range in segments:
+                written = out.write(
                     _fetch_hls_segment(
                         session, seg_url, req_headers, seg_hosts, byte_range=byte_range
                     )
                 )
                 if _force_cancel_requested():
                     raise DownloadCancelled("Download cancelled")
-                percent = round(index / total * 100, 1)
-                with _ffmpeg_progress_lock:
-                    _ffmpeg_progress.update(
-                        percent=percent,
-                        time=f"{index}/{total} segments",
-                        speed="",
-                        bandwidth="",
-                        active=True,
-                    )
+                tracker.advance(written)
     except Exception:
         try:
             temp_ts.unlink(missing_ok=True)

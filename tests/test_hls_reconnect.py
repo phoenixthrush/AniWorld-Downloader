@@ -2,12 +2,34 @@
 
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import ffmpeg
 import pytest
 
 from aniworld.models import AniworldEpisode
 from aniworld.models.common import common
+
+
+def test_manual_hls_reports_segment_progress_in_terminal(tmp_path, monkeypatch, capsys):
+    session = Mock()
+    session.get.side_effect = [
+        Mock(text="#EXTM3U\n#EXTINF:2,\na.js\n#EXTINF:2,\nb.js\n#EXT-X-ENDLIST"),
+        Mock(content=b"first"),
+        Mock(content=b"second"),
+    ]
+    monkeypatch.setattr(common.niquests, "Session", lambda: session)
+    monkeypatch.setattr(common.sys.stderr, "isatty", lambda: True)
+
+    common._download_hls_manual(
+        "https://cdn.example/movie.m3u8", {}, tmp_path / "movie.ts", "Movie"
+    )
+
+    output = capsys.readouterr().err
+    assert "Movie" in output
+    assert "50.0% | 1/2" in output
+    assert "100.0% | 2/2" in output
+    assert not common.get_ffmpeg_progress()["active"]
 
 
 @pytest.mark.parametrize(
