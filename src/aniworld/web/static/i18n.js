@@ -125,6 +125,8 @@
         "Sucht jeden Titel auf aniworld.to und vergleicht die Folgen online mit den Dateien auf der Platte. " +
         'Es wird nichts heruntergeladen. Titel, deren Ordnername nicht zum Katalog passt, erscheinen als "nicht gefunden".',
       "library.check_running": "Prüfe...",
+      "library.show_unmatched": "Online nicht gefundene Titel anzeigen ({n})",
+      "library.hide_unmatched": "Online nicht gefundene Titel ausblenden",
       "library.check_complete": "Vollständig",
       "library.check_incomplete": "Unvollständig",
       "library.check_no_match": "Online nicht gefunden",

@@ -361,7 +361,12 @@
     return row.reason ? esc(row.reason) : "";
   }
 
+  const UNMATCHED = new Set(["no-match", "search-failed"]);
+  let hideUnmatched = localStorage.getItem("aniworld.library.hideUnmatched") === "1";
+  let lastCheckState = null;
+
   function renderCheckReport(state) {
+    lastCheckState = state;
     const report = state.report;
 
     if (state.running) {
@@ -397,9 +402,18 @@
     }
 
     // Only the titles that need attention; complete ones are just counted above.
-    const rows = (report.results || []).filter((row) => row.status !== "complete");
+    const open = (report.results || []).filter((row) => row.status !== "complete");
+    const unmatchedCount = open.filter((row) => UNMATCHED.has(row.status)).length;
+    const rows = hideUnmatched ? open.filter((row) => !UNMATCHED.has(row.status)) : open;
+    const toggle = unmatchedCount
+      ? `<button type="button" class="btn btn-ghost btn-xs" data-action="toggle-unmatched">${
+          hideUnmatched
+            ? t("library.show_unmatched", "Show titles not found online ({n})").replace("{n}", unmatchedCount)
+            : t("library.hide_unmatched", "Hide titles not found online")
+        }</button>`
+      : "";
     if (!rows.length) {
-      checkReport.innerHTML = `<div class="empty-state">${t("library.check_all_complete", "Every matched title is complete.")}</div>`;
+      checkReport.innerHTML = `<div class="empty-state">${t("library.check_all_complete", "Every matched title is complete.")}</div>${toggle}`;
       return;
     }
 
@@ -418,8 +432,16 @@
             <span class="status-pill ${cls}">${esc(checkStatusLabel(row.status))}</span>
           </div>`;
       })
-      .join("");
+      .join("") + toggle;
   }
+
+  checkReport?.addEventListener("click", (event) => {
+    const el = event.target.closest('[data-action="toggle-unmatched"]');
+    if (!el || !lastCheckState) return;
+    hideUnmatched = !hideUnmatched;
+    localStorage.setItem("aniworld.library.hideUnmatched", hideUnmatched ? "1" : "0");
+    renderCheckReport(lastCheckState);
+  });
 
   async function pollCheck() {
     let state;
