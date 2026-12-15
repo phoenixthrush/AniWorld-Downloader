@@ -493,7 +493,10 @@ def parse_args():
     if args.anime4k:
         mode = args.anime4k.lower()
         logger.debug(f"Anime4K upscaling set to: {mode}")
-        anime4k(mode)
+        try:
+            anime4k(mode)
+        except (OSError, ValueError) as exc:
+            parser.error(f"--anime4k: {exc}")
 
     if args.episode_file:
         try:
