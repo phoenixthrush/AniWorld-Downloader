@@ -123,6 +123,7 @@
       "library.confirm_title": 'Wirklich "{name}" komplett löschen?',
       "library.confirm_season": 'Wirklich Staffel {season} von "{name}" löschen?',
       "library.confirm_movies": 'Wirklich alle Filme von "{name}" löschen?',
+      "library.confirm_movie": "Diesen Film wirklich löschen?",
       "library.confirm_episode": "Wirklich diese Episode löschen?",
       "library.series": "Serien",
       "library.movies": "Filme",

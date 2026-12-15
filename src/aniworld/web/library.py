@@ -5,6 +5,8 @@ directories exist, opening a location lists its folder names, and only opening
 a single title walks that one folder. Nothing ever scans the whole tree.
 """
 
+import hashlib
+import os
 import shutil
 
 from ..logger import get_logger
@@ -121,6 +123,15 @@ def _movie_files(target):
     return files
 
 
+def _movie_id(target, file, stat):
+    """Keep the selection stable across reordering but reject a replacement file."""
+    identity = (
+        f"{file.relative_to(target)}\0{stat.st_dev}:{stat.st_ino}:"
+        f"{stat.st_ctime_ns}:{stat.st_mtime_ns}:{stat.st_size}"
+    )
+    return hashlib.sha256(os.fsencode(identity)).hexdigest()
+
+
 def classify_title(target):
     """Whether a title folder has numbered seasons, movie files, or both.
 
@@ -192,25 +203,26 @@ def read_title(folder, custom_path_id=None, lang_folder=None):
     for entries in seasons.values():
         entries.sort(key=lambda e: e["episode"])
 
-    movie_files = _movie_files(target)
-    if movie_files:
-        entries = []
-        for index, file in enumerate(movie_files):
-            try:
-                size = file.stat().st_size
-            except OSError:
-                size = 0
-            entries.append(
-                {
-                    "episode": index + 1,
-                    "file": file.name,
-                    "size": size,
-                    "is_video": True,
-                }
-            )
-            total_size += size
-            total_episodes += 1
-        seasons["movie"] = entries
+    movies = []
+    for file in _movie_files(target):
+        try:
+            stat = file.stat()
+        except OSError:
+            continue
+        movies.append(
+            {
+                "episode": len(movies) + 1,
+                "file": file.name,
+                "movie_path": file.relative_to(target).as_posix(),
+                "movie_id": _movie_id(target, file, stat),
+                "size": stat.st_size,
+                "is_video": True,
+            }
+        )
+        total_size += stat.st_size
+        total_episodes += 1
+    if movies:
+        seasons["movie"] = movies
 
     return {
         "folder": folder,
@@ -252,8 +264,18 @@ def _is_language_folder(base, target):
     return False
 
 
-def delete(folder, season=None, episode=None, custom_path_id=None, lang_folder=None):
+def delete(
+    folder,
+    season=None,
+    episode=None,
+    custom_path_id=None,
+    lang_folder=None,
+    movie_id=None,
+):
     """Delete a whole title, one season, a single episode, or one movie file."""
+    if movie_id is not None and season != "movie":
+        raise LibraryError("movie_id requires the movie season")
+
     base = _resolve_base(custom_path_id, lang_folder)
     target = _safe_child(base, folder)
     if target is None or (not lang_folder and _is_language_folder(base, target)):
@@ -269,23 +291,30 @@ def delete(folder, season=None, episode=None, custom_path_id=None, lang_folder=N
             raise LibraryError("Could not delete the folder") from exc
         return 1
 
-    if str(season) == "movie":
-        movie_files = _movie_files(target)
-        if episode is not None:
-            index = int(episode) - 1
-            if index < 0 or index >= len(movie_files):
-                raise LibraryError("Nothing found to delete")
-            movie_files = [movie_files[index]]
+    if season == "movie":
+        if episode is not None and not movie_id:
+            raise LibraryError("Reload the library to get a movie_id for this movie.")
         deleted = 0
-        for file in movie_files:
+        for file in _movie_files(target):
             try:
+                if (
+                    movie_id is not None
+                    and _movie_id(target, file, file.stat()) != movie_id
+                ):
+                    continue
                 file.unlink()
                 deleted += 1
+                if movie_id is not None:
+                    break
             except OSError:
                 pass
-        _prune_empty(target)
         if deleted == 0:
+            if movie_id is not None:
+                raise LibraryError(
+                    "Could not delete the selected movie. It may have changed."
+                )
             raise LibraryError("Nothing found to delete")
+        _prune_empty(target)
         return deleted
 
     deleted = 0

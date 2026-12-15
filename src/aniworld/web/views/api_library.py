@@ -44,7 +44,7 @@ def library_titles():
 def library_title():
     _guard()
     path_id, lang_folder = _location_args()
-    folder = request.args.get("folder", "").strip()
+    folder = request.args.get("folder", "")
     if not folder:
         return jsonify({"error": "folder is required"}), 400
     try:
@@ -60,11 +60,22 @@ def delete_library_item():
     if not folder:
         return jsonify({"error": "folder is required"}), 400
 
+    # Only an omitted selection means the whole movie season.
+    movie_id = data.get("movie_id")
+    single_movie = (
+        "movie_id" in data
+        or "movie_path" in data
+        or (data.get("season") == "movie" and "episode" in data)
+    )
+    if single_movie and (not isinstance(movie_id, str) or not movie_id):
+        return jsonify({"error": "Reload the library to get a valid movie_id."}), 400
+
     try:
         deleted = library.delete(
             folder,
             season=data.get("season"),
             episode=data.get("episode"),
+            movie_id=movie_id,
             custom_path_id=data.get("custom_path_id"),
             lang_folder=data.get("lang_folder"),
         )

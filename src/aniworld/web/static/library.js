@@ -26,6 +26,10 @@
     return `<div class="empty-state">${esc(text)}</div>`;
   }
 
+  function escAttr(value) {
+    return esc(value).replaceAll('"', "&quot;").replaceAll("\r", "&#13;");
+  }
+
   function seasonLabel(key) {
     return key === "movie"
       ? t("library.movies", "Movies")
@@ -71,7 +75,7 @@
     return titles
       .map(
         (folder) => `
-        <div class="library-node" data-folder="${esc(folder)}">
+        <div class="library-node" data-folder="${escAttr(folder)}">
           <div class="library-row" data-toggle="title">
             <div class="library-row-left">
               <span class="arrow">&#9654;</span>
@@ -181,15 +185,16 @@
         const count = episodes.filter((episode) => episode.is_video !== false).length;
 
         const rows = episodes
-          .map(
-            (episode) => `
-            <div class="library-episode" data-episode="${episode.episode}">
+          .map((episode) => {
+            const file = episode.movie_path || episode.file;
+            return `
+            <div class="library-episode" data-episode="${episode.episode}" data-movie-id="${episode.movie_id || ""}">
               <span class="library-ep-num">E${String(episode.episode).padStart(3, "0")}</span>
-              <span class="library-ep-file" title="${esc(episode.file)}">${esc(episode.file)}</span>
+              <span class="library-ep-file" title="${escAttr(file)}">${esc(file)}</span>
               <span class="library-ep-size">${formatSize(episode.size)}</span>
               <button class="icon-btn" data-delete="episode" title="${t("common.delete", "Delete")}">&times;</button>
-            </div>`
-          )
+            </div>`;
+          })
           .join("");
 
         return `
@@ -261,6 +266,11 @@
         name
       });
     }
+    const row = node.closest("[data-episode]");
+    if (row.dataset.movieId) {
+      const file = row.querySelector(".library-ep-file").textContent;
+      return `${t("library.confirm_movie", "Really delete this movie?")}\n${file}`;
+    }
     return t("library.confirm_episode", "Really delete this episode?");
   }
 
@@ -286,7 +296,9 @@
       payload.season = season === "movie" ? season : Number(season);
     }
     if (kind === "episode") {
-      payload.episode = Number(button.closest("[data-episode]").dataset.episode);
+      const row = button.closest("[data-episode]");
+      payload.episode = Number(row.dataset.episode);
+      if (payload.season === "movie") payload.movie_id = row.dataset.movieId;
     }
 
     try {
@@ -295,6 +307,7 @@
       await load();
     } catch (error) {
       showToast(error.message);
+      if (payload.movie_id) await loadTitle(titleNode);
     }
   });
 

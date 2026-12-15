@@ -149,6 +149,20 @@ def test_one_title_is_read(client, episode_file):
     assert body["seasons"]["1"][0]["episode"] == 1
 
 
+def test_title_lookup_preserves_the_exact_folder_name(client, downloads):
+    for folder in ("Films", " Films"):
+        (downloads / folder).mkdir()
+    (downloads / "Films" / "Other.mkv").touch()
+    (downloads / " Films" / "Selected.mkv").touch()
+
+    body = client.get(
+        "/api/library/title", query_string={"folder": " Films"}
+    ).get_json()
+
+    assert body["folder"] == " Films"
+    assert body["seasons"]["movie"][0]["file"] == "Selected.mkv"
+
+
 def test_reading_needs_a_folder(client):
     assert client.get("/api/library/title").status_code == 400
 
@@ -179,6 +193,74 @@ def test_an_episode_can_be_deleted(client, episode_file):
     assert (
         client.get("/api/library/title?folder=Naruto").get_json()["total_episodes"] == 1
     )
+
+
+def test_movie_delete_follows_the_selected_file_after_a_new_movie_arrives(
+    client, downloads
+):
+    folder = downloads / "Films"
+    folder.mkdir()
+    (folder / "B.mkv").touch()
+    (folder / "C.mkv").touch()
+    listing = client.get("/api/library/title?folder=Films").get_json()
+    selected = listing["seasons"]["movie"][1]
+    assert selected["file"] == "C.mkv"
+
+    (folder / "A.mkv").touch()
+    response = client.post(
+        "/api/library/delete",
+        json={
+            "folder": "Films",
+            "season": "movie",
+            "episode": selected["episode"],
+            "movie_id": selected["movie_id"],
+        },
+    )
+
+    assert response.get_json() == {"ok": True, "deleted": 1}
+    assert {file.name for file in folder.iterdir()} == {"A.mkv", "B.mkv"}
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"season": "movie", "episode": 1},
+        {"season": "movie", "episode": None},
+        {"season": "movie", "movie_path": "A.mkv"},
+        {"season": "movie", "movie_id": None},
+        {"season": "movie", "movie_id": ""},
+        {"movie_id": "missing-season"},
+    ],
+)
+def test_invalid_movie_selection_never_deletes_the_first_or_all_movies(
+    client, downloads, selection
+):
+    folder = downloads / "Films"
+    folder.mkdir()
+    (folder / "A.mkv").touch()
+    (folder / "B.mkv").touch()
+
+    response = client.post("/api/library/delete", json={"folder": "Films", **selection})
+
+    assert response.status_code == 400
+    assert {file.name for file in folder.iterdir()} == {"A.mkv", "B.mkv"}
+
+
+def test_deleting_the_movie_season_keeps_numbered_episodes(
+    client, episode_file, downloads
+):
+    kept = episode_file("Films", 1, 1)
+    folder = downloads / "Films"
+    (folder / "A.mkv").touch()
+    (folder / "B.mkv").touch()
+
+    response = client.post(
+        "/api/library/delete", json={"folder": "Films", "season": "movie"}
+    )
+
+    assert response.get_json() == {"ok": True, "deleted": 2}
+    assert kept.is_file()
+    assert not list(folder.glob("*.mkv"))
 
 
 def test_deleting_needs_a_folder(client):

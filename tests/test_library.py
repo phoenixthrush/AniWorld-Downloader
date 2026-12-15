@@ -415,9 +415,43 @@ def test_deleting_a_single_movie_file(downloads):
     folder.mkdir()
     (folder / "Part 1.mkv").write_bytes(b"x")
     (folder / "Part 2.mkv").write_bytes(b"x")
-    assert library.delete("Trilogy", season="movie", episode=1) == 1
+    movie = library.read_title("Trilogy")["seasons"]["movie"][0]
+    assert library.delete("Trilogy", season="movie", movie_id=movie["movie_id"]) == 1
     remaining = [m["file"] for m in library.read_title("Trilogy")["seasons"]["movie"]]
     assert remaining == ["Part 2.mkv"]
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_stale_movie_selection_preserves_the_remaining_files(downloads, replace):
+    folder = downloads / "Films"
+    folder.mkdir()
+    selected = folder / "A.mkv"
+    selected.touch()
+    (folder / "B.mkv").touch()
+    movie = library.read_title("Films")["seasons"]["movie"][0]
+    selected.unlink()
+    if replace:
+        selected.write_bytes(b"different movie")
+
+    with pytest.raises(library.LibraryError):
+        library.delete("Films", season="movie", episode=1, movie_id=movie["movie_id"])
+
+    assert (folder / "B.mkv").exists()
+    if replace:
+        assert selected.read_bytes() == b"different movie"
+
+
+def test_movie_delete_distinguishes_matching_filenames_in_subfolders(downloads):
+    folder = downloads / "Films"
+    for edition in ("Original", "Extended"):
+        (folder / edition).mkdir(parents=True)
+        (folder / edition / "Movie.mkv").touch()
+    movies = library.read_title("Films")["seasons"]["movie"]
+    selected = next(m for m in movies if m["movie_path"] == "Extended/Movie.mkv")
+
+    assert library.delete("Films", season="movie", movie_id=selected["movie_id"]) == 1
+    assert (folder / "Original" / "Movie.mkv").exists()
+    assert not (folder / "Extended" / "Movie.mkv").exists()
 
 
 def test_deleting_all_movies_of_a_title(downloads):
