@@ -218,6 +218,41 @@ def test_invalid_response_preserves_existing_image(tmp_path, chapter, fetch):
 
 
 @pytest.mark.parametrize("format", ["cbz", "epub"])
+def test_archive_preserves_unselected_pages_and_unrelated_files(
+    tmp_path, chapter, fetch, format
+):
+    item = chapter(selected_path=tmp_path, selected_pages=[1], format=format)
+    folder = tmp_path / item.series_title / item.folder_name
+    folder.mkdir(parents=True)
+    originals = {"002.png": image_bytes(), "notes.txt": b"Keep me"}
+    for name, data in originals.items():
+        (folder / name).write_bytes(data)
+
+    archive = item.download()
+
+    assert read_images(archive) == {"001.png": image_bytes()}
+    assert "notes.txt" not in read_archive(archive)
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == originals
+
+
+@pytest.mark.parametrize("format", ["cbz", "epub"])
+def test_archive_reuses_loose_pages_without_overwriting_files(
+    tmp_path, chapter, fetch, format
+):
+    folder = tmp_path / "Custom folder"
+    folder.mkdir()
+    (folder / "001.png").write_bytes(image_bytes())
+    (folder / "002.png").write_bytes(b"not an image")
+
+    archive = chapter(format=format).download(folder)
+
+    fetch.assert_called_once_with("https://example.invalid/2.png")
+    assert read_images(archive) == dict.fromkeys(("001.png", "002.png"), image_bytes())
+    assert (folder / "001.png").read_bytes() == image_bytes()
+    assert (folder / "002.png").read_bytes() == b"not an image"
+
+
+@pytest.mark.parametrize("format", ["cbz", "epub"])
 def test_archive_repairs_bad_images_and_preserves_valid_pages(
     tmp_path, chapter, fetch, format
 ):
@@ -273,6 +308,7 @@ def test_failed_update_preserves_original_archive(
     with pytest.raises((OSError, ValueError)):
         item.download(folder)
     assert archive.read_bytes() == original
+    assert not folder.exists()
     assert not list(tmp_path.glob(".mangafire-*"))
 
 

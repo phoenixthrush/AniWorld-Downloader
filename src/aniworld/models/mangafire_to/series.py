@@ -1,5 +1,4 @@
 import re
-import shutil
 import tempfile
 import zipfile
 import zlib
@@ -566,16 +565,20 @@ class MangaFireToChapter:
             )
             return archive_path
 
-        folder.mkdir(parents=True, exist_ok=True)
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
         print(f"[{chapter_progress}] {self}")
 
-        for page in pages_to_download:
-            page.download(folder, total_pages=total_pages)
-
-        print(f"[ZIP] Updating {archive_path.name}...")
         with tempfile.TemporaryDirectory(
-            prefix=".mangafire-", dir=folder.parent
+            prefix=".mangafire-", dir=archive_path.parent
         ) as tmp:
+            page_paths = []
+            for page in pages_to_download:
+                path = folder / page.file_name
+                if not path.is_file() or not _valid_image(path.read_bytes()):
+                    path = page.download(tmp, total_pages=total_pages)
+                page_paths.append(path)
+
+            print(f"[ZIP] Updating {archive_path.name}...")
             temporary = Path(tmp) / archive_path.name
             with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf:
                 if self.mangafire_format == "epub":
@@ -585,24 +588,19 @@ class MangaFireToChapter:
                             images = {
                                 name: existing.read(name) for name in existing_files
                             }
-                    images.update(
-                        (page.file_name, (folder / page.file_name).read_bytes())
-                        for page in pages_to_download
-                    )
+                    images.update((path.name, path.read_bytes()) for path in page_paths)
                     write_epub(zf, self, self.series_title, images)
                 else:
                     if existing_files:
                         with zipfile.ZipFile(archive_path, "r") as existing:
                             for name in sorted(existing_files):
                                 zf.writestr(name, existing.read(name))
-                    for page in pages_to_download:
-                        zf.write(folder / page.file_name, arcname=page.file_name)
+                    for path in page_paths:
+                        zf.write(path, arcname=path.name)
             with zipfile.ZipFile(temporary, "r") as zf:
                 if zf.testzip() is not None:
                     raise ValueError("MangaFire archive verification failed")
             temporary.replace(archive_path)
-
-        shutil.rmtree(folder, ignore_errors=True)
 
         return archive_path
 
