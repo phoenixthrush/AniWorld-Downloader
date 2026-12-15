@@ -2912,3 +2912,9 @@ details.advanced summary:hover {
   margin-left: 6px;
   text-transform: uppercase;
 }
+
+.check-filter {
+  margin-top: 10px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+}

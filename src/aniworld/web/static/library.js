@@ -361,8 +361,15 @@
     return row.reason ? esc(row.reason) : "";
   }
 
-  const UNMATCHED = new Set(["no-match", "search-failed"]);
-  let hideUnmatched = localStorage.getItem("aniworld.library.hideUnmatched") === "1";
+  // Only "not found": a failed search is worth seeing, the site may be down
+  const UNMATCHED = new Set(["no-match"]);
+  const HIDE_KEY = "aniworld.library.hideUnmatched";
+  let hideUnmatched = false;
+  try {
+    hideUnmatched = localStorage.getItem(HIDE_KEY) === "1";
+  } catch {
+    /* storage blocked: the filter starts off */
+  }
   let lastCheckState = null;
 
   function renderCheckReport(state) {
@@ -406,7 +413,7 @@
     const unmatchedCount = open.filter((row) => UNMATCHED.has(row.status)).length;
     const rows = hideUnmatched ? open.filter((row) => !UNMATCHED.has(row.status)) : open;
     const toggle = unmatchedCount
-      ? `<button type="button" class="btn btn-ghost btn-xs" data-action="toggle-unmatched">${
+      ? `<button type="button" class="btn btn-ghost check-filter" data-action="toggle-unmatched">${
           hideUnmatched
             ? t("library.show_unmatched", "Show titles not found online ({n})").replace("{n}", unmatchedCount)
             : t("library.hide_unmatched", "Hide titles not found online")
@@ -439,7 +446,11 @@
     const el = event.target.closest('[data-action="toggle-unmatched"]');
     if (!el || !lastCheckState) return;
     hideUnmatched = !hideUnmatched;
-    localStorage.setItem("aniworld.library.hideUnmatched", hideUnmatched ? "1" : "0");
+    try {
+      localStorage.setItem(HIDE_KEY, hideUnmatched ? "1" : "0");
+    } catch {
+      /* remembered for this visit only */
+    }
     renderCheckReport(lastCheckState);
   });
 
