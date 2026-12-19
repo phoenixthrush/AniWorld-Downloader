@@ -3,13 +3,13 @@
 import importlib.util
 import os
 from pathlib import Path
-from unittest.mock import Mock
 
 import certifi
 import niquests
 import pytest
 from curl_cffi import requests as curl_requests
 from dotenv import dotenv_values
+from niquests.packages.urllib3 import HTTPResponse, HTTPSConnectionPool
 
 from aniworld.env import CA_BUNDLE_ENV_VARS
 
@@ -28,6 +28,7 @@ def load_config(monkeypatch, tmp_path):
     env_path = app_dir / ".env"
     monkeypatch.setenv("ANIWORLD_INSTALL_FOLDER", str(app_dir))
     monkeypatch.setattr(certifi, "where", lambda: "/test/default-ca.pem")
+    real_session = niquests.Session
 
     def load(file_values=None, process_values=None):
         env_path.write_text(
@@ -39,7 +40,7 @@ def load_config(monkeypatch, tmp_path):
         def session(**kwargs):
             # Defaults must already be applied when the client is constructed.
             assert all(key in os.environ for key in CA_BUNDLE_ENV_VARS)
-            return Mock()
+            return real_session(**kwargs)
 
         monkeypatch.setattr(niquests, "Session", session)
         spec = importlib.util.spec_from_file_location("aniworld._test_config", SOURCE)
@@ -48,6 +49,32 @@ def load_config(monkeypatch, tmp_path):
         return config, dotenv_values(env_path)
 
     return load
+
+
+@pytest.mark.parametrize(
+    "proxies", [{}, {"https": "http://proxy.example:8080"}], ids=["direct", "proxy"]
+)
+@pytest.mark.filterwarnings("error:The TLS verification changed")
+def test_shared_session_keeps_tls_verification_on_busy_pool(
+    load_config, monkeypatch, tmp_path, proxies
+):
+    bundle = tmp_path / "custom.pem"
+    bundle.touch()
+    config, _ = load_config(file_values={"REQUESTS_CA_BUNDLE": str(bundle)})
+
+    def send(pool, **kwargs):
+        assert pool.cert_reqs == "CERT_REQUIRED"
+        assert pool.ca_certs == str(bundle)
+        assert bool(pool.proxy) == bool(proxies)
+        return HTTPResponse(status=204)
+
+    # Another request has already started when Niquests checks the new pool.
+    monkeypatch.setattr(HTTPSConnectionPool, "is_idle", property(lambda _: False))
+    monkeypatch.setattr(HTTPSConnectionPool, "urlopen", send)
+    with config.GLOBAL_SESSION as session:
+        session.trust_env = False
+        response = session.get("https://aniworld.to/", proxies=proxies)
+        assert response.status_code == 204
 
 
 @pytest.mark.parametrize("key", CA_BUNDLE_ENV_VARS)

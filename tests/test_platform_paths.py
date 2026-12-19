@@ -6,7 +6,6 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
@@ -87,7 +86,6 @@ def test_config_initialization_sets_mpv_and_script_directories(
     home, monkeypatch, tmp_path, custom
 ):
     monkeypatch.setenv("ANIWORLD_INSTALL_FOLDER", str(tmp_path / "app"))
-    monkeypatch.setattr("niquests.Session", Mock())
     if custom:
         roaming = tmp_path / "roaming data"
         xdg = tmp_path / "xdg config"
