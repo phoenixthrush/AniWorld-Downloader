@@ -10,47 +10,30 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import ffmpeg
 import niquests
 
-from ...autodeps import DependencyManager
+from ...autodeps import DependencyManager, get_player_path, get_syncplay_path
+from ...config import (
+    INVERSE_LANG_LABELS,
+    LANG_CODE_MAP,
+    LANG_KEY_MAP,
+    NAMING_TEMPLATE,
+    PROVIDER_HEADERS_D,
+    PROVIDER_HEADERS_W,
+    Audio,
+    Subtitles,
+    get_video_codec,
+    is_sto_host,
+    logger,
+)
 from ...extractors.common import ProviderUnavailable
 from .http import PlayerLinkGone, PlayerVerificationTimeout
 from .numbering import EPISODE_URL_PREFIX
-
-try:
-    from ...autodeps import get_player_path, get_syncplay_path
-    from ...config import (
-        INVERSE_LANG_LABELS,
-        LANG_CODE_MAP,
-        LANG_KEY_MAP,
-        NAMING_TEMPLATE,
-        PROVIDER_HEADERS_D,
-        PROVIDER_HEADERS_W,
-        Audio,
-        Subtitles,
-        get_video_codec,
-        is_sto_host,
-        logger,
-    )
-except ImportError:
-    from aniworld.autodeps import get_player_path, get_syncplay_path
-    from aniworld.config import (
-        INVERSE_LANG_LABELS,
-        LANG_CODE_MAP,
-        LANG_KEY_MAP,
-        NAMING_TEMPLATE,
-        PROVIDER_HEADERS_D,
-        PROVIDER_HEADERS_W,
-        Audio,
-        Subtitles,
-        get_video_codec,
-        is_sto_host,
-        logger,
-    )
 
 # Precompile regex for forbidden filename characters
 FORBIDDEN_CHARS = re.compile(r'[<>:"/\\|?*]')
@@ -631,7 +614,7 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
     reader_thread.start()
 
     # --- main loop: consume lines, log them, and watch for stalls ---
-    stderr_lines = []  # collect non-progress stderr lines for error reporting
+    stderr_lines = deque(maxlen=20)
     last_frame = None
     last_time = None
     last_size_kb = None
@@ -775,11 +758,7 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
     if cancelled:
         raise DownloadCancelled("Download cancelled")
     if process.returncode != 0:
-        detail = (
-            "\n".join(stderr_lines[-20:])
-            if stderr_lines
-            else f"exit code {process.returncode}"
-        )
+        detail = "\n".join(stderr_lines) or f"exit code {process.returncode}"
         logger.warning(f"[FFmpeg] Process failed (rc={process.returncode}):\n{detail}")
         raise RuntimeError(f"ffmpeg error (rc={process.returncode}): {detail}")
 
@@ -1838,7 +1817,11 @@ def syncplay(self):
 
     print(format_command_for_shell(cmd))
     logger.debug("\n" + format_command_for_shell(cmd))
-    subprocess.run(cmd, check=False)
+    try:
+        subprocess.run(cmd, check=True)
+    except subprocess.CalledProcessError as exc:
+        # Keep the stream URL and headers out of the batch error log.
+        raise RuntimeError(f"Syncplay exited with code {exc.returncode}") from None
 
 
 if __name__ == "__main__":

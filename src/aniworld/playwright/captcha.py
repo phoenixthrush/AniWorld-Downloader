@@ -1175,13 +1175,6 @@ def solve_sto_modal(episode_url, provider_name, language_label, redirect_url=Non
     )
 
 
-def playwright_get_page_url(url: str) -> str:
-    result = solve_captcha(url)
-    if result is None:
-        raise TimeoutError(f"CAPTCHA did not finish for {url}")
-    return result
-
-
 def playwright_get_iframe_url(url: str, timeout: int = 20) -> str:
     with _browser(url) as (context, page):
         page.goto(url, wait_until="domcontentloaded", timeout=30000)

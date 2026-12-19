@@ -12,7 +12,6 @@ from urllib.request import Request, urlopen
 import certifi
 from niquests import Session
 from niquests.adapters import HTTPAdapter
-from packaging.version import parse as parse_version
 
 from .env import (
     CA_BUNDLE_ENV_VARS,
@@ -46,18 +45,6 @@ def get_latest_version():
     except (URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
         logger.debug(f"Could not fetch latest version from PyPI: {exc}")
         return None
-
-
-def is_newest_version() -> bool:
-    """Checks if the installed version is the newest available on PyPI."""
-    if not VERSION:
-        return False
-
-    latest_version = get_latest_version()
-    if not latest_version:
-        return False
-
-    return parse_version(VERSION) >= parse_version(latest_version)
 
 
 # Resolve the app directory and load its .env file whenever config is imported.

@@ -13,6 +13,8 @@ having the loop grind on through the rest of the season.
 """
 
 from ...config import logger
+from .common import DownloadCancelled
+from .http import PlayerVerificationTimeout
 
 
 def _label(episode):
@@ -43,10 +45,21 @@ def run_each(episodes, action):
 
 
 def run_seasons(seasons, action):
-    """Run each season's own batch and collect the reported episode failures."""
+    """Keep both season and episode failures without abandoning later seasons."""
     failures = []
-    for season in seasons:
-        failures.extend(getattr(season, action)() or [])
+    for index, season in enumerate(seasons, 1):
+        try:
+            failures.extend(getattr(season, action)() or [])
+        except (DownloadCancelled, PlayerVerificationTimeout):
+            raise
+        except Exception as exc:
+            try:
+                number = season.season_number
+            except (AttributeError, ValueError):
+                number = index
+            name = f"Season {number}"
+            logger.error("%s failed: %s", name, exc)
+            failures.append((name, exc))
     return failures
 
 
@@ -58,6 +71,8 @@ def run_batch(items, action, run, label):
     for item in items:
         try:
             run(item)
+        except DownloadCancelled:
+            raise
         except Exception as exc:
             # KeyboardInterrupt is not an Exception, so Ctrl+C still gets out
             # of here untouched and stops the whole run.

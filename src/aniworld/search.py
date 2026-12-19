@@ -10,35 +10,22 @@ from urllib.parse import quote, quote_plus, unquote, urljoin
 
 import niquests
 
+from .ascii import display_ascii_art
 from .common.search import (
     limit_reached,
     limit_results,
     optional_filters,
     validate_limit,
 )
-
-try:
-    from .ascii import display_ascii_art
-    from .config import (
-        ANIWORLD_EPISODE_PATTERN,
-        ANIWORLD_SERIES_PATTERN,
-        DEFAULT_USER_AGENT,
-        GLOBAL_SESSION,
-        logger,
-        normalize_aniworld_url,
-    )
-    from .models.aniworld_to.markup import attributes, class_content, text
-except ImportError:
-    from aniworld.ascii import display_ascii_art
-    from aniworld.config import (
-        ANIWORLD_EPISODE_PATTERN,
-        ANIWORLD_SERIES_PATTERN,
-        DEFAULT_USER_AGENT,
-        GLOBAL_SESSION,
-        logger,
-        normalize_aniworld_url,
-    )
-    from aniworld.models.aniworld_to.markup import attributes, class_content, text
+from .config import (
+    ANIWORLD_EPISODE_PATTERN,
+    ANIWORLD_SERIES_PATTERN,
+    DEFAULT_USER_AGENT,
+    GLOBAL_SESSION,
+    logger,
+    normalize_aniworld_url,
+)
+from .models.aniworld_to.markup import attributes, class_content, text
 
 SEARCH_URL = "https://aniworld.to/suche"
 RANDOM_URL = "https://aniworld.to/random"

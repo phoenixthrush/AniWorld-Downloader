@@ -66,7 +66,6 @@ class HanimeTVEpisode:
         self.__title_de = None
         self.__description = None
         self.__poster_url = None
-        self.__duration_ms = None
 
         self.__stream_url = None
         self.__provider_data = None

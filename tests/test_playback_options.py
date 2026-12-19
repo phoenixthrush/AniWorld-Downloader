@@ -1,5 +1,7 @@
 """Playback options affect actions without leaking into subsequent calls."""
 
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -92,6 +94,35 @@ def test_syncplay_uses_mpv_without_overwriting_player_preferences(monkeypatch, c
     assert command[command.index("--room") + 1] == "my-room"
     assert "private-room-key" not in caplog.text
     assert "private-room-key" not in command
+
+
+@pytest.mark.parametrize("returncode,expected", [(0, 0), (7, 1)])
+def test_syncplay_exit_status_reaches_cli_batch(
+    monkeypatch, capsys, returncode, expected
+):
+    url = "https://hanime.tv/videos/hentai/example-1"
+    monkeypatch.setattr(
+        sys, "argv", ["aniworld", "--no-menu", "--action", "Syncplay", url]
+    )
+    monkeypatch.setattr(HanimeTVEpisode, "_file_name", "episode")
+    monkeypatch.setattr(
+        common, "_resolve_stream_url_with_fallback", lambda *_: ("stream", "VOE")
+    )
+    monkeypatch.setattr(common, "get_syncplay_path", lambda: "syncplay")
+    monkeypatch.setattr(common, "get_player_path", lambda **_: "mpv")
+
+    def run(cmd, *, check):
+        result = subprocess.CompletedProcess(cmd, returncode)
+        if check:
+            result.check_returncode()
+        return result
+
+    monkeypatch.setattr(common.subprocess, "run", run)
+    assert entry.aniworld() == expected
+    if returncode:
+        assert (
+            f"{url}: Syncplay exited with code {returncode}" in capsys.readouterr().out
+        )
 
 
 def test_hanime_cli_video_url_selects_one_video():

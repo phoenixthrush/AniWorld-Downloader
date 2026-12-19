@@ -4,11 +4,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-try:
-    from ..config import GLOBAL_SESSION
-except ImportError:
-    from aniworld.config import GLOBAL_SESSION
-
+from ..config import GLOBAL_SESSION
 
 GITHUB_BASE_URL = "https://github.com"
 
@@ -33,22 +29,14 @@ def _extract_github_asset_urls_from_html(html, asset_patterns):
     return matched_urls
 
 
-def get_latest_github_release(repo):
-    """
-    Fetch the latest release tag of a GitHub repository.
-
-    Args:
-        repo: GitHub repo in "owner/repo" format, e.g. "shinchiro/mpv-winbuild-cmake"
-
-    Returns:
-        The tag name of the latest release
-    """
+def _latest_github_release(repo):
+    """Return the tag and any assets included in the latest-release response."""
     api_url = f"https://api.github.com/repos/{repo}/releases/latest"
     try:
         resp = GLOBAL_SESSION.get(api_url)
         resp.raise_for_status()
         release_data = resp.json()
-        return release_data.get("tag_name")
+        return release_data.get("tag_name"), release_data.get("assets")
     except Exception:
         html_url = f"{GITHUB_BASE_URL}/{repo}/releases/latest"
         resp = GLOBAL_SESSION.get(html_url, allow_redirects=True)
@@ -56,7 +44,12 @@ def get_latest_github_release(repo):
         release_tag = _extract_github_release_tag_from_url(str(resp.url))
         if not release_tag:
             raise RuntimeError(f"Could not determine latest release for {repo}")
-        return release_tag
+        return release_tag, None
+
+
+def get_latest_github_release(repo):
+    """Fetch the latest release tag for a GitHub repository in owner/repo format."""
+    return _latest_github_release(repo)[0]
 
 
 def fetch_github_asset_urls(repo, asset_patterns, release="latest"):
@@ -74,14 +67,23 @@ def fetch_github_asset_urls(repo, asset_patterns, release="latest"):
     if isinstance(asset_patterns, str):
         asset_patterns = [asset_patterns]
 
+    assets = None
     if release == "latest":
-        release = get_latest_github_release(repo)
+        release, assets = _latest_github_release(repo)
+        if not isinstance(assets, list) or any(
+            not isinstance(asset, dict) or not asset.get("browser_download_url")
+            for asset in assets
+        ):
+            assets = None
+            if not release:
+                return []
 
-    api_url = f"https://api.github.com/repos/{repo}/releases/tags/{release}"
     try:
-        resp = GLOBAL_SESSION.get(api_url)
-        resp.raise_for_status()
-        assets = resp.json().get("assets", [])
+        if assets is None:
+            api_url = f"https://api.github.com/repos/{repo}/releases/tags/{release}"
+            resp = GLOBAL_SESSION.get(api_url)
+            resp.raise_for_status()
+            assets = resp.json().get("assets", [])
 
         matched_urls = []
 
@@ -119,10 +121,7 @@ def unzip(file_path, target_dir):
     elif file_path.suffix.lower() == ".7z":
         # use 7z
         if sys.platform.startswith("win"):
-            try:
-                from ..autodeps import DependencyManager
-            except ImportError:
-                from aniworld.autodeps import DependencyManager
+            from ..autodeps import DependencyManager
 
             seven_zip_path = DependencyManager().fetch_binary("7z", prompt_user=False)
             print(f"Extracting 7z: {file_path} -> {target_dir}")

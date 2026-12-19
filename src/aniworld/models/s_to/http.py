@@ -14,20 +14,12 @@ from urllib.parse import urlsplit, urlunsplit
 from niquests import Session
 from urllib3.exceptions import InsecureRequestWarning
 
-try:
-    from ...config import GLOBAL_SESSION, STO_DOMAINS, STO_HOST_RE, STO_IP
-    from ..common.http import (
-        PlayerLinkGone,
-        raise_for_gone_player_link,
-        raise_for_hoster_status,
-    )
-except ImportError:
-    from aniworld.config import GLOBAL_SESSION, STO_DOMAINS, STO_HOST_RE, STO_IP
-    from aniworld.models.common.http import (
-        PlayerLinkGone,
-        raise_for_gone_player_link,
-        raise_for_hoster_status,
-    )
+from ...config import GLOBAL_SESSION, STO_DOMAINS, STO_HOST_RE, STO_IP
+from ..common.http import (
+    PlayerLinkGone,
+    raise_for_gone_player_link,
+    raise_for_hoster_status,
+)
 
 warnings.simplefilter("ignore", InsecureRequestWarning)
 

@@ -41,6 +41,11 @@ def run_action(obj, action: str):
     validate_action(action)
     result = getattr(obj, action)()
     if isinstance(result, list) and result:
+        seasons = sum(label.startswith("Season ") for label, _ in result)
+        if seasons:
+            raise RuntimeError(
+                f"{seasons} season(s) and {len(result) - seasons} episode(s) failed"
+            )
         raise RuntimeError(f"{len(result)} episode(s) failed")
     if (
         action not in {"watch", "syncplay"}

@@ -5,6 +5,94 @@ from unittest.mock import Mock
 import pytest
 
 from aniworld import autodeps
+from aniworld.common import common
+
+
+@pytest.mark.parametrize("release,endpoint", [("latest", "latest"), ("v1", "tags/v1")])
+def test_github_assets_use_one_release_request(monkeypatch, release, endpoint):
+    url = "https://github.com/org/repo/releases/download/v1/build.ZIP"
+    response = Mock()
+    response.json.return_value = {
+        "tag_name": "v1",
+        "assets": [
+            {"browser_download_url": url},
+            {"browser_download_url": url + ".sha256"},
+        ],
+    }
+    get = Mock(return_value=response)
+    monkeypatch.setattr(common.GLOBAL_SESSION, "get", get)
+
+    assert common.fetch_github_asset_urls("org/repo", r"\.zip$", release) == [url]
+    get.assert_called_once_with(
+        f"https://api.github.com/repos/org/repo/releases/{endpoint}"
+    )
+
+
+@pytest.mark.parametrize(
+    "metadata", [{}, {"assets": None}, {"assets": {}}, {"assets": [{}]}]
+)
+def test_incomplete_latest_assets_use_the_tagged_release(monkeypatch, metadata):
+    url = "https://github.com/org/repo/releases/download/v1/build.zip"
+    latest, tagged = Mock(), Mock()
+    latest.json.return_value = {"tag_name": "v1", **metadata}
+    tagged.json.return_value = {"assets": [{"browser_download_url": url}]}
+    get = Mock(side_effect=[latest, tagged])
+    monkeypatch.setattr(common.GLOBAL_SESSION, "get", get)
+
+    assert common.fetch_github_asset_urls("org/repo", r"\.zip$") == [url]
+    get.assert_called_with("https://api.github.com/repos/org/repo/releases/tags/v1")
+
+
+def test_empty_github_asset_list_needs_no_second_lookup(monkeypatch):
+    response = Mock()
+    response.json.return_value = {"tag_name": "v1", "assets": []}
+    get = Mock(return_value=response)
+    monkeypatch.setattr(common.GLOBAL_SESSION, "get", get)
+    assert common.fetch_github_asset_urls("org/repo", r"\.zip$") == []
+    get.assert_called_once()
+
+
+def test_missing_github_tag_preserves_public_result(monkeypatch):
+    response = Mock()
+    response.json.return_value = {}
+    get = Mock(return_value=response)
+    monkeypatch.setattr(common.GLOBAL_SESSION, "get", get)
+    assert common.get_latest_github_release("org/repo") is None
+    get.assert_called_once()
+
+
+def test_latest_github_assets_fall_back_to_html(monkeypatch):
+    root = "https://github.com/org/repo/releases"
+    link = "/org/repo/releases/download/v1/build.zip"
+    pages = {
+        f"{root}/latest": Mock(url=f"{root}/tag/v1"),
+        f"{root}/expanded_assets/v1": Mock(text=f'<a href="{link}">build</a>'),
+    }
+
+    def get(url, **kwargs):
+        if url.startswith("https://api.github.com/"):
+            raise OSError("API unavailable")
+        return pages[url]
+
+    monkeypatch.setattr(common.GLOBAL_SESSION, "get", get)
+    assert common.fetch_github_asset_urls("org/repo", r"\.zip$") == [
+        f"https://github.com{link}"
+    ]
+
+
+def test_both_mpv_builds_share_one_release_lookup(monkeypatch):
+    base = "https://example.com/mpv-x86_64-"
+    v3 = base + "v3-20260101-git-abc.7z"
+    standard = base + "20260101-git-abc.7z"
+    response = Mock()
+    response.json.return_value = {
+        "tag_name": "v1",
+        "assets": [{"browser_download_url": url} for url in (standard, v3)],
+    }
+    get = Mock(return_value=response)
+    monkeypatch.setattr(common.GLOBAL_SESSION, "get", get)
+    assert autodeps.get_mpv_release_urls() == {"v3": [v3], "non_v3": [standard]}
+    get.assert_called_once()
 
 
 @pytest.mark.parametrize("v3", [False, True])

@@ -7,12 +7,15 @@ disagreed about what one failure meant.
 """
 
 import sys
+from unittest.mock import Mock
 
 import pytest
 
 from aniworld import entry
 from aniworld.models import AniworldEpisode, AniworldSeason, AniworldSeries
-from aniworld.models.common.batch import _label, run_each
+from aniworld.models.common.batch import _label, run_each, run_seasons
+from aniworld.models.common.common import DownloadCancelled
+from aniworld.models.common.http import PlayerVerificationTimeout
 
 
 class FakeEpisode:
@@ -214,6 +217,69 @@ def test_series_delegates_to_season_so_one_failure_does_not_abort_the_batch(
 
     assert all(e.ran for e in episodes), "every episode must still be attempted"
     assert failures == [("S01E02", episodes[1]._fail)]
+
+
+def test_series_continues_after_a_failed_season_fetch(monkeypatch):
+    base = "https://aniworld.to/anime/stream/example"
+    seasons = [AniworldSeason(f"{base}/staffel-{n}") for n in (1, 2)]
+    monkeypatch.setattr(AniworldSeries, "seasons", property(lambda _: seasons))
+    timeout = TimeoutError("season unavailable")
+    html = f"""<tr onclick="window.location='{base}/staffel-2/episode-1'"></tr>"""
+    monkeypatch.setattr(
+        "aniworld.models.aniworld_to.season.get_html", Mock(side_effect=[timeout, html])
+    )
+    downloaded = []
+    monkeypatch.setattr(
+        AniworldEpisode, "download", lambda ep: downloaded.append(ep.url)
+    )
+
+    assert AniworldSeries(base).download() == [("Season 1", timeout)]
+    assert downloaded == [f"{base}/staffel-2/episode-1"]
+
+
+@pytest.mark.parametrize("signal", [KeyboardInterrupt, SystemExit, DownloadCancelled])
+def test_series_still_propagates_interrupts(signal):
+    following = FakeEpisode(2)
+    season = FakeSeason([FakeEpisode(1, fail=signal()), following])
+    with pytest.raises(signal):
+        run_seasons([season], "download")
+    assert not following.ran
+
+
+@pytest.mark.parametrize("signal", [DownloadCancelled, PlayerVerificationTimeout])
+def test_season_stop_signal_prevents_starting_another_season(signal):
+    first = Mock()
+    first.download.side_effect = signal()
+    second = Mock()
+    with pytest.raises(signal):
+        run_seasons([first, second], "download")
+    second.download.assert_not_called()
+
+
+def test_failed_season_label_does_not_hide_the_original_error(monkeypatch):
+    season = AniworldSeason("https://aniworld.to/anime/stream/example/staffel-1")
+    failure = TimeoutError("season unavailable")
+    monkeypatch.setattr(season, "download", Mock(side_effect=failure))
+    monkeypatch.setattr(
+        AniworldSeason, "season_number", property(Mock(side_effect=ValueError))
+    )
+    following = FakeEpisode(1, season=2)
+    assert run_seasons([season, FakeSeason([following])], "download") == [
+        ("Season 1", failure)
+    ]
+    assert following.ran
+
+
+def test_cli_counts_failed_seasons_separately_from_episodes(monkeypatch, capsys):
+    base = "https://aniworld.to/anime/stream/example"
+    first = AniworldSeason(f"{base}/staffel-1")
+    second = FakeSeason([FakeEpisode(1, season=2, fail=ValueError("no stream"))])
+    monkeypatch.setattr(first, "download", Mock(side_effect=TimeoutError))
+    monkeypatch.setattr(AniworldSeries, "seasons", property(lambda _: [first, second]))
+    monkeypatch.setattr(sys, "argv", ["aniworld", "--no-menu", base])
+
+    assert entry.aniworld() == 1
+    assert "1 season(s) and 1 episode(s) failed" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("series_url", [False, True])

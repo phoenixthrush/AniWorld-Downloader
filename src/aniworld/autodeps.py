@@ -47,12 +47,11 @@ def get_mpv_release_urls() -> dict[str, list[str]]:
             "non_v3": [...]   # all non-v3 release URLs
         }
     """
-    urls: dict[str, list[str]] = {}
-
-    for key, pattern in MPV_PATTERNS.items():
-        urls[key] = fetch_github_asset_urls(MPV_REPO, pattern)
-
-    return urls
+    urls = fetch_github_asset_urls(MPV_REPO, MPV_PATTERNS.values())
+    return {
+        key: [url for url in urls if re.search(pattern, url, re.IGNORECASE)]
+        for key, pattern in MPV_PATTERNS.items()
+    }
 
 
 def get_mpv_windows_url(v3: bool = False) -> str:
@@ -62,7 +61,6 @@ def get_mpv_windows_url(v3: bool = False) -> str:
     Args:
         v3: whether to get the v3 build (default False → non-v3)
     """
-    # Fetch only the requested build; each fetch costs two GitHub API calls.
     key = "v3" if v3 else "non_v3"
     urls = fetch_github_asset_urls(MPV_REPO, MPV_PATTERNS[key])
     return urls[0] if urls else None  # return first match or None

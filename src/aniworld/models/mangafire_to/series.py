@@ -5,7 +5,6 @@ import zlib
 from decimal import Decimal
 from os import getenv
 from pathlib import Path
-from pprint import pprint
 from urllib.parse import urlencode, urlparse
 
 from ...common.search import (
@@ -604,10 +603,6 @@ class MangaFireToChapter:
 
         return archive_path
 
-    def debug_pages(self) -> None:
-        """Print raw chapter data."""
-        pprint(self.chapter_data)
-
 
 # -----------------------------
 # series
@@ -990,9 +985,5 @@ if __name__ == "__main__":
     print("pages:")
     for page in first_chapter.pages:
         print("-", page, page.image_url)
-
-    # print()
-    # print("raw chapter data:")
-    # first_chapter.debug_pages()
 
     series.download()

@@ -10,10 +10,7 @@ import os
 import re
 from urllib.parse import urljoin, urlsplit
 
-try:
-    from ...config import GLOBAL_SESSION, new_http_session
-except ImportError:
-    from aniworld.config import GLOBAL_SESSION, new_http_session
+from ...config import GLOBAL_SESSION, new_http_session
 
 _CHALLENGE_STATUSES = (403, 429, 503)
 _CAPTCHA_HINTS = (

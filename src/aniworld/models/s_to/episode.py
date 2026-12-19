@@ -61,20 +61,6 @@ class Subtitles(Enum):
     NONE = "None"
 
 
-# Map UI labels to enum tuples (serienstream.to labels)
-LANG_LABEL_TO_ENUM = {
-    "Deutsch": (Audio.GERMAN, Subtitles.NONE),
-    "Englisch": (Audio.ENGLISH, Subtitles.NONE),
-}
-
-# ISO language codes for media players (IINA/mpv)
-LANG_CODE_MAP = {
-    Audio.ENGLISH: "eng",
-    Audio.GERMAN: "deu",
-    Subtitles.NONE: None,
-}
-
-
 class SerienstreamEpisode:
     """
     Represents a single episode of an Serienstream series.
