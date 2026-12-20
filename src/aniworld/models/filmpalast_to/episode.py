@@ -1,7 +1,6 @@
 import os
 import re
 from html import unescape
-from pathlib import Path
 from urllib.parse import urlparse
 
 try:
@@ -27,7 +26,7 @@ try:
     )
     from ..common.extraction import require_provider_link, resolve_stream_url
     from ..common.http import get_html
-    from ..common.naming import naming_extension
+    from ..common.naming import format_path, title_folder
     from ..common.paths import resolve_download_path
     from ..common.provider_map import host_to_provider
 except ImportError:
@@ -60,7 +59,7 @@ except ImportError:
         resolve_stream_url,
     )
     from aniworld.models.common.http import get_html
-    from aniworld.models.common.naming import naming_extension
+    from aniworld.models.common.naming import format_path, title_folder
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
 
@@ -157,7 +156,6 @@ class FilmPalastEpisode:
         self.__base_folder = None
         self.__folder_path = None
         self.__file_name = None
-        self.__file_extension = None
         self.__episode_path = None
 
         self.__is_downloaded = None
@@ -330,44 +328,44 @@ class FilmPalastEpisode:
     def stream_url(self):
         return resolve_stream_url(self)
 
-    @property
-    def _movie_basename(self):
-        year = self.release_year
-        base = self.title_cleaned or "Movie"
-        return f"{base} ({year})" if year else base
+    naming_kind = "movie"
 
     @property
     def _base_folder(self):
         if self.__base_folder is None:
-            if movie_folder_enabled():
-                self.__base_folder = Path(self.selected_path) / self._movie_basename
-            else:
-                self.__base_folder = Path(self.selected_path)
+            self.__base_folder = title_folder(self.selected_path, self._episode_path)
         return self.__base_folder
 
     @property
     def _folder_path(self):
         if self.__folder_path is None:
-            self.__folder_path = self._base_folder
+            self.__folder_path = self._episode_path.parent
         return self.__folder_path
 
     @property
     def _file_name(self):
         if self.__file_name is None:
-            self.__file_name = self._movie_basename
+            self.__file_name = self._episode_path.stem
         return self.__file_name
 
     @property
     def _file_extension(self):
-        if self.__file_extension is None:
-            self.__file_extension = naming_extension()
-        return self.__file_extension
+        return self._episode_path.suffix.lstrip(".")
 
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            self.__episode_path = (
-                self._folder_path / f"{self._file_name}.{self._file_extension}"
+            self.__episode_path = format_path(
+                self.selected_path,
+                "movie",
+                {
+                    "title": self.title_cleaned or "Movie",
+                    "year": self.release_year,
+                    "imdbid": "",
+                    "language": self.selected_language,
+                    "resolution": getattr(self, "_resolution", "unknown"),
+                },
+                folders=movie_folder_enabled(),
             )
         return self.__episode_path
 

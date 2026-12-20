@@ -865,7 +865,7 @@ def test_explicit_folder_needs_no_title_metadata(
     monkeypatch.chdir(tmp_path)
     item = chapter(format=format)
     monkeypatch.setattr(item, "_MangaFireToChapter__chapter_data", None)
-    folder = Path("Direct folder") / item.folder_name
+    folder = Path("Direct folder") / "Chapter 1"
 
     destination = item.download(folder)
 
@@ -1069,3 +1069,48 @@ def test_cli_recognizes_source_volume_urls(volume_api):
     assert calls == []
     assert volume.volume_number == 1
     assert volume.folder_name == "Volume 1"
+
+
+@pytest.mark.parametrize("year", [2017, None], ids=["year", "no-year"])
+@pytest.mark.parametrize("format", ["jpg", "cbz"])
+def test_manga_template_names_chapters_series_and_web_badges(
+    tmp_path, client, volume_api, monkeypatch, year, format
+):
+    series, payloads, _ = volume_api
+    payloads["titles/zlwvm"]["data"]["year"] = year
+    root = tmp_path / "downloads"
+    monkeypatch.setenv(
+        "ANIWORLD_MANGA_NAMING_TEMPLATE",
+        "{title} ({year})/{type}s/{number} [{language}]",
+    )
+    series_folder = root / (
+        "DARLING in the FRANXX (2017)" if year else "DARLING in the FRANXX"
+    )
+    folder = series_folder / "Chapters" / "1 [en]"
+    item = series.preferred_chapters[0]
+    assert item.chapter_path() == folder
+    assert item.folder_name == "1 [en]"
+
+    destination = series.download(chapters=[item], format=format)
+    assert destination == series_folder
+    assert (folder if format == "jpg" else folder.with_name("1 [en].cbz")).exists()
+
+    from aniworld.web import worker
+
+    _, queued = worker._build_episode(
+        f"{DARLING}/chapter/1",
+        {"_format": format},
+        {"language": "MangaFire", "provider": "MangaFire"},
+        str(root),
+    )
+    assert queued.chapter_path() == folder
+
+    pages = client.get(
+        "/api/episodes", query_string={"url": item.url, "series_url": DARLING}
+    ).get_json()["episodes"]
+    assert [page["downloaded"] for page in pages] == [format == "jpg"] * 2
+
+
+def test_fractional_chapters_keep_distinct_template_paths(chapter, tmp_path):
+    paths = {chapter(number).chapter_path(tmp_path) for number in (1, 1.5, 1.6)}
+    assert {path.name for path in paths} == {"Chapter 1", "Chapter 1.5", "Chapter 1.6"}

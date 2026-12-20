@@ -16,6 +16,7 @@ from ...common.search import (
 from ...config import GLOBAL_SESSION
 from ...playwright.captcha import is_captcha_page, solve_captcha
 from ..common import clean_title
+from ..common.naming import format_path, naming_template, title_folder
 from ..common.paths import resolve_download_path
 from .vrf import sign_url
 
@@ -208,11 +209,7 @@ class MangaFireToPage:
     def download(self, folder: str | Path | None = None, total_pages: int = 0) -> Path:
         """Download the page image."""
         if folder is None:
-            folder = (
-                Path(self.chapter.selected_path)
-                / _safe_name(self.chapter.series_title)
-                / self.chapter.folder_name
-            )
+            folder = self.chapter.chapter_path()
         else:
             folder = Path(folder).expanduser()
 
@@ -393,14 +390,27 @@ class MangaFireToChapter:
         """Return page images."""
         return [page.image for page in self.pages]
 
+    def chapter_path(self, root=None) -> Path:
+        """Return the page folder from the manga naming template."""
+        self.__load_volume_metadata()
+        # Only fetch the series page for a year when the template uses one.
+        year = self.series.release_year if "year" in naming_template("manga") else ""
+        values = {
+            "title": _safe_name(self.series_title),
+            "year": year,
+            "type": self._label,
+            "number": self.chapter_number,
+            "name": self.chapter_name,
+            "language": self.chapter_language,
+        }
+        return format_path(
+            self.selected_path if root is None else root, "manga", values
+        )
+
     @property
     def folder_name(self) -> str:
         """Return the chapter folder name."""
-        self.__load_volume_metadata()
-        base = f"{self._label} {self.chapter_number}"
-        if self.chapter_name:
-            base += f" - {self.chapter_name}"
-        return _safe_name(base)
+        return self.chapter_path().name
 
     @property
     def season_number(self):
@@ -499,13 +509,8 @@ class MangaFireToChapter:
                     'python -m pip install "aniworld[epub]"'
                 ) from exc
 
-        self.__load_volume_metadata()
         if folder is None:
-            folder = (
-                Path(self.selected_path)
-                / _safe_name(self.series_title)
-                / self.folder_name
-            )
+            folder = self.chapter_path()
         else:
             folder = Path(folder).expanduser()
 
@@ -862,22 +867,32 @@ class MangaFireToSeries:
     ) -> Path:
         """Download native volumes for CBZ/EPUB, or chapter images."""
         format = format.strip().lower()
-        if folder is None:
-            folder = resolve_download_path() / _safe_name(self.title)
-        else:
-            folder = Path(folder).expanduser()
-
-        folder.mkdir(parents=True, exist_ok=True)
-
+        root = resolve_download_path()
         selected_chapters = (
             chapters if chapters is not None else self.download_items(format)
         )
+        explicit = folder is not None
+        if explicit:
+            folder = Path(folder).expanduser()
+        elif selected_chapters:
+            folder = title_folder(root, selected_chapters[0].chapter_path(root))
+        else:
+            folder = root / _safe_name(self.title)
+
+        folder.mkdir(parents=True, exist_ok=True)
+
         total_chapters = len(selected_chapters)
 
         for index, chapter in enumerate(selected_chapters, start=1):
             if format:
                 chapter.mangafire_format = format
-            chapter_folder = folder / chapter.folder_name
+            path = chapter.chapter_path(root)
+            # An explicit folder replaces the series folder the template would pick.
+            chapter_folder = (
+                folder / path.relative_to(title_folder(root, path))
+                if explicit
+                else path
+            )
             chapter.download(
                 chapter_folder,
                 chapter_index=index,

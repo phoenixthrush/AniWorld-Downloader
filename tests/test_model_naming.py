@@ -86,6 +86,14 @@ def test_movies_have_no_episode_marker(model, tmp_path, monkeypatch, movie_folde
     assert episode._episode_path == folder / "Example (2024).mkv"
 
 
+def test_movie_without_year(model, tmp_path, monkeypatch):
+    episode, _, _ = model
+    monkeypatch.setattr(type(episode), "is_series", False)
+    monkeypatch.setattr(type(episode), "release_year", None)
+    assert episode.naming_kind == "movie"
+    assert episode._episode_path == tmp_path / "Example" / "Example.mkv"
+
+
 def test_template_without_extension_and_changed_output_root(
     model, tmp_path, monkeypatch
 ):
@@ -108,8 +116,9 @@ def test_missing_metadata_does_not_create_empty_tags(model, tmp_path, monkeypatc
 def test_custom_movie_template_and_legacy_movie(model, tmp_path, monkeypatch):
     episode, _, _ = model
     monkeypatch.setattr(type(episode), "is_series", False)
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title}/S{season}E{episode}.mkv")
     monkeypatch.setenv(
-        "ANIWORLD_NAMING_TEMPLATE", "Movies/{title} [{year}] {language}.mp4"
+        "ANIWORLD_MOVIE_NAMING_TEMPLATE", "Movies/{title} [{year}] {language}.mp4"
     )
     expected = tmp_path / "Movies" / "Example [2024] German Dub.mp4"
     assert episode._episode_path == expected

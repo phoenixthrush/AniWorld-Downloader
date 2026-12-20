@@ -3,7 +3,6 @@ import re
 from functools import cached_property
 from html import unescape
 from html.parser import HTMLParser
-from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
 
 from ...config import Audio, Subtitles, build_provider_attempt_order
@@ -14,7 +13,7 @@ from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
 from ..common.extraction import resolve_stream_url
 from ..common.http import CaptchaRequired, get_session, is_captcha_page
-from ..common.naming import naming_extension
+from ..common.naming import format_path, title_folder
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 
@@ -77,6 +76,7 @@ class FilmoEpisode:
     """A Filmo movie with lazy metadata and language-specific hoster resolution."""
 
     is_movie = True
+    naming_kind = "movie"
 
     def __init__(
         self,
@@ -290,26 +290,34 @@ class FilmoEpisode:
 
     @property
     def _file_name(self):
-        title = self.title_cleaned
-        year = self.release_year
-        return f"{title} ({year})" if year else title
+        return self._episode_path.stem
 
     @property
     def _base_folder(self):
-        path = Path(self.selected_path)
-        return path / self._file_name if movie_folder_enabled() else path
+        return title_folder(self.selected_path, self._episode_path)
 
     @property
     def _folder_path(self):
-        return self._base_folder
+        return self._episode_path.parent
 
     @property
     def _file_extension(self):
-        return naming_extension()
+        return self._episode_path.suffix.lstrip(".")
 
     @property
     def _episode_path(self):
-        return self._folder_path / f"{self._file_name}.{self._file_extension}"
+        return format_path(
+            self.selected_path,
+            "movie",
+            {
+                "title": self.title_cleaned,
+                "year": self.release_year,
+                "imdbid": "",
+                "language": self.selected_language,
+                "resolution": getattr(self, "_resolution", "unknown"),
+            },
+            folders=movie_folder_enabled(),
+        )
 
     @property
     def is_downloaded(self):

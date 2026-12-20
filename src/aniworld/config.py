@@ -67,10 +67,11 @@ for key in CA_BUNDLE_ENV_VARS:
 
 logger = get_logger(__name__)
 
-NAMING_TEMPLATE = os.getenv(
-    "ANIWORLD_NAMING_TEMPLATE",
-    "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv",
+SERIES_NAMING_TEMPLATE = (
+    "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"
 )
+MOVIE_NAMING_TEMPLATE = "{title} ({year})/{title} ({year}).mkv"
+MANGA_NAMING_TEMPLATE = "{title}/{type} {number} - {name}"
 
 # Video codec configuration
 VIDEO_CODEC = os.getenv("ANIWORLD_VIDEO_CODEC", "copy")

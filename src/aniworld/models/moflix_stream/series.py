@@ -4,7 +4,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from ...config import (
-    NAMING_TEMPLATE,
     Audio,
     Subtitles,
     build_provider_attempt_order,
@@ -15,7 +14,7 @@ from ..common.common import download as episode_download
 from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
 from ..common.extraction import resolve_stream_url
-from ..common.naming import template_path
+from ..common.naming import format_path
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 from .http import MoflixError, normalize_url, parse_csrf_token, parse_json
@@ -356,6 +355,10 @@ class MoflixEpisode:
         return self.__base_folder
 
     @property
+    def naming_kind(self):
+        return "series" if self.is_series else "movie"
+
+    @property
     def _base_folder(self):
         root = Path(self.selected_path)
         relative = self._episode_path.relative_to(root)
@@ -376,10 +379,9 @@ class MoflixEpisode:
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            path = template_path(
+            path = format_path(
                 self.selected_path,
-                template,
+                self.naming_kind,
                 {
                     "title": self.title_cleaned,
                     "year": self.release_year,
@@ -389,8 +391,7 @@ class MoflixEpisode:
                     "language": self.selected_language,
                     "resolution": getattr(self, "_resolution", "unknown"),
                 },
-                is_series=self.is_series,
-                movie_folder=movie_folder_enabled(),
+                folders=self.is_series or movie_folder_enabled(),
             )
             extension = path.suffix.lstrip(".")
             if self.is_series:

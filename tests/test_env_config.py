@@ -99,7 +99,8 @@ def test_template_covers_application_settings(monkeypatch, default_encoding):
             and node.value != "ANIWORLD_ENABLE_"
         )
     assert all(key.startswith("ANIWORLD_") for key in settings)
-    assert used == settings
+    # Still read for older setups, but no longer offered in the template
+    assert used - {"ANIWORLD_NAMING_TEMPLATE"} == settings
 
 
 def test_mangafire_format_migrates_without_overriding_process_env(
@@ -148,6 +149,47 @@ def test_settings_update_replaces_exported_assignments(tmp_path):
 
     assert dotenv_values(env)["ANIWORLD_LANGUAGE"] == "German Sub"
     assert "export ANIWORLD_PROVIDER=VOE\n" in env.read_text()
+
+
+@pytest.mark.parametrize(
+    "old, movie",
+    [
+        ("{title}/{title} E{episode}.mkv", "{title} ({year})/{title} ({year}).mkv"),
+        ('"{title}/{title} E{episode}.mp4"', "{title} ({year})/{title} ({year}).mp4"),
+    ],
+)
+def test_the_single_naming_template_migrates_to_series(tmp_path, old, movie):
+    example = tmp_path / "example"
+    example.write_text(
+        'ANIWORLD_SERIES_NAMING_TEMPLATE="{title}/S{season}E{episode}.mkv"\n'
+        'ANIWORLD_MOVIE_NAMING_TEMPLATE="{title} ({year})/{title} ({year}).mkv"\n'
+    )
+    env = tmp_path / ".env"
+    env.write_text(f"ANIWORLD_NAMING_TEMPLATE={old}\n")
+    merge_env(example, env)
+    assert dotenv_values(env) == {
+        "ANIWORLD_SERIES_NAMING_TEMPLATE": old.strip('"'),
+        "ANIWORLD_MOVIE_NAMING_TEMPLATE": movie,
+    }
+
+
+@pytest.mark.parametrize("quote", ["", '"', "'"])
+def test_a_process_naming_template_beats_the_env_defaults(tmp_path, monkeypatch, quote):
+    example = tmp_path / "example"
+    example.write_text(
+        'ANIWORLD_SERIES_NAMING_TEMPLATE="{title}/S{season}E{episode}.mkv"\n'
+        'ANIWORLD_MOVIE_NAMING_TEMPLATE="{title} ({year})/{title} ({year}).mkv"\n'
+    )
+    env = tmp_path / ".env"
+    template = f"{quote}{{title}}/{{title}} - {{episode}}.mp4{quote}"
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", template)
+    monkeypatch.delenv("ANIWORLD_SERIES_NAMING_TEMPLATE", raising=False)
+    monkeypatch.delenv("ANIWORLD_MOVIE_NAMING_TEMPLATE", raising=False)
+    merge_env(example, env)
+    assert os.environ["ANIWORLD_SERIES_NAMING_TEMPLATE"] == template
+    assert os.environ["ANIWORLD_MOVIE_NAMING_TEMPLATE"] == (
+        "{title} ({year})/{title} ({year}).mp4"
+    )
 
 
 @pytest.mark.parametrize("rewrite", ["startup", "settings"])

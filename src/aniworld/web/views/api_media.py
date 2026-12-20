@@ -505,25 +505,14 @@ def _mangafire_pages(provider, url, series_url):
     found = _resolve_series(provider, url, series_url or url)
     chapter = provider.season_cls(url=url, series=found)
 
-    title = (
-        getattr(found, "title_cleaned", None) or getattr(found, "title", "") or ""
-    ).lower()
     bases = [base for base in paths.scan_bases() if base.is_dir()]
+    try:
+        folders = [chapter.chapter_path(base) for base in bases]
+    except Exception:
+        folders = []
 
     def on_disk(page):
-        if not title:
-            return False
-        for base in bases:
-            try:
-                entries = list(base.iterdir())
-            except OSError:
-                continue
-            for folder in entries:
-                if not folder.is_dir() or not folder.name.lower().startswith(title):
-                    continue
-                if (folder / chapter.folder_name / page.file_name).exists():
-                    return True
-        return False
+        return any((folder / page.file_name).exists() for folder in folders)
 
     try:
         pages = list(getattr(chapter, "pages", []) or [])

@@ -19,7 +19,9 @@ from ..config import (
 from ..env import quote_env_value
 from ..logger import get_logger
 from ..models.common.naming import (
+    configured_naming_template,
     naming_extension,
+    naming_template,
     split_template_extension,
     unquote_template,
 )
@@ -209,23 +211,21 @@ def default_language():
 # ---------------------------------------------------------------------------
 # Naming template (drives the output container)
 # ---------------------------------------------------------------------------
-def _naming_template():
-    from ..config import NAMING_TEMPLATE
-
-    return os.environ.get("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+def _naming_template(kind="series"):
+    return naming_template(kind)
 
 
 def output_format():
-    """Container implied by the naming template's file extension."""
-    return naming_extension().lower()
+    """Container implied by the series template's file extension."""
+    return naming_extension("series").lower()
 
 
-def _template_with_extension(extension):
-    raw = _naming_template()
-    template = unquote_template(raw)
+def _template_with_extension(kind, extension):
+    raw = configured_naming_template(kind)
+    template = unquote_template(raw) or _naming_template(kind)
     stem, _ = split_template_extension(template)
     rebuilt = f"{stem}.{extension}"
-    return f"{raw[0]}{rebuilt}{raw[-1]}" if raw != template else rebuilt
+    return f"{raw[0]}{rebuilt}{raw[-1]}" if raw and raw != template else rebuilt
 
 
 # ---------------------------------------------------------------------------
@@ -238,9 +238,7 @@ def _template_with_extension(extension):
 # The stand-in carries what a real page gives, which is why the title is the
 # whole cleaned title and the year is a range rather than one year.
 #
-# Movies never go through the naming template. Every movie site writes
-# "Title (Year)", inside a folder of the same name unless that is switched off,
-# and takes only the file extension from the template.
+# Movies are named by the movie template, the same way every movie site does.
 # ---------------------------------------------------------------------------
 _PREVIEW_URL = (
     "https://aniworld.to/anime/stream/konosuba-gods-blessing-on-this-wonderful-world"
@@ -250,7 +248,13 @@ _PREVIEW_TITLE = "KonoSuba God\u2019s blessing on this wonderful world!"
 _PREVIEW_YEARS = "2016-2025"
 _PREVIEW_IMDB = "tt5370118"
 _PREVIEW_RESOLUTION = "1080p"
-_PREVIEW_MOVIE = ("Your Name", "2016")
+_PREVIEW_MOVIE = {
+    "title": "Your Name",
+    "year": "2016",
+    # no movie site reports an IMDb id
+    "imdbid": "",
+    "resolution": _PREVIEW_RESOLUTION,
+}
 
 
 def _preview_episode(root, language):
@@ -281,6 +285,7 @@ def _preview_episode(root, language):
 def preview_paths(download_path=None):
     """The full path a movie and an episode would be written to."""
     from ..models.common.common import movie_folder_enabled
+    from ..models.common.naming import format_path
 
     root = (
         paths.expand(download_path) if download_path else paths.default_download_path()
@@ -292,26 +297,24 @@ def preview_paths(download_path=None):
     try:
         episode = _preview_episode(root, language)
         episode_path = str(episode._episode_path)
-        extension = episode._file_extension
-    except KeyError as exc:
+        movie_path = str(
+            format_path(
+                root,
+                "movie",
+                {**_PREVIEW_MOVIE, "language": language},
+                folders=movie_folder_enabled(),
+            )
+        )
+    except ValueError as exc:
         # The downloader raises the same way on the first download, so saying
         # it here is the whole point of having a preview
-        return {
-            "error": f"The naming template uses {{{exc.args[0]}}}, "
-            "which is not one of the placeholders a download can fill in"
-        }
+        return {"error": str(exc)}
     except Exception as exc:
         # A preview must never take the settings page down with it
         logger.warning("Could not work out the download path preview: %s", exc)
         return {"error": "Could not work this out from the naming template"}
 
-    title, year = _PREVIEW_MOVIE
-    movie_name = f"{title} ({year})"
-    folder = root / movie_name if movie_folder_enabled() else root
-    return {
-        "episode": episode_path,
-        "movie": str(folder / f"{movie_name}.{extension}"),
-    }
+    return {"episode": episode_path, "movie": movie_path}
 
 
 # ---------------------------------------------------------------------------
@@ -587,7 +590,10 @@ def update_settings(data):
         fmt = str(data["output_format"]).strip().lower().lstrip(".")
         if fmt not in OUTPUT_FORMATS:
             raise SettingsError(f"Invalid output_format: {fmt}")
-        updates["ANIWORLD_NAMING_TEMPLATE"] = _template_with_extension(fmt)
+        for kind in ("series", "movie"):
+            updates[f"ANIWORLD_{kind.upper()}_NAMING_TEMPLATE"] = (
+                _template_with_extension(kind, fmt)
+            )
 
     if "provider_fallback_order" in data:
         _collect_provider_order(data["provider_fallback_order"], updates)
@@ -604,6 +610,9 @@ def update_settings(data):
 
     for key, value in updates.items():
         os.environ[key] = value
+    if "output_format" in data:
+        # The series key now holds it; the old one must not disagree on export
+        os.environ.pop("ANIWORLD_NAMING_TEMPLATE", None)
 
     if discord_changed:
         _persist(updates, DISCORD_KEYS, "Discord")
@@ -638,7 +647,9 @@ def _env_sections():
         (
             "Downloads",
             [
-                ("ANIWORLD_NAMING_TEMPLATE", _naming_template()),
+                ("ANIWORLD_SERIES_NAMING_TEMPLATE", _naming_template("series")),
+                ("ANIWORLD_MOVIE_NAMING_TEMPLATE", _naming_template("movie")),
+                ("ANIWORLD_MANGA_NAMING_TEMPLATE", _naming_template("manga")),
                 (
                     "ANIWORLD_PROVIDER_FALLBACK_ORDER",
                     ",".join(get_provider_fallback_order(WORKING_PROVIDERS)),

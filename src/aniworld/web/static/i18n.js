@@ -154,7 +154,7 @@
       "settings.preview_episode": "Episode",
       "settings.preview_movie": "Film",
       "settings.preview_hint":
-        "Wo ein Download landet: der Pfad von oben und die Namensvorlage aus deiner .env zusammengesetzt. Filme nutzen von der Vorlage nur die Dateiendung.",
+        "Wo ein Download landet: der Pfad von oben und die Namensvorlage aus deiner .env zusammengesetzt. Serien, Filme und Manga haben jeweils eine eigene Vorlage.",
       "settings.provider_fallback": "Anbieter-Reihenfolge",
       "settings.provider_fallback_hint":
         "Zieh einen Anbieter, um ihn zu verschieben. Der ausgewählte Anbieter wird immer zuerst versucht. Schlägt er fehl, wird diese Reihenfolge durchlaufen.",

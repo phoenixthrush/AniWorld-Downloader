@@ -1,7 +1,6 @@
 import json
 import re
 from html import unescape
-from pathlib import Path
 from urllib.parse import urljoin
 
 from niquests.exceptions import HTTPError
@@ -21,7 +20,7 @@ from ..common.common import (
 )
 from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
-from ..common.naming import naming_extension, naming_template, split_template_extension
+from ..common.naming import format_path, title_folder
 from ..common.paths import resolve_download_path
 from .http import get_response
 from .page import page_objects
@@ -298,50 +297,32 @@ class HentaiTVEpisode:
         self.__selected_provider = value
 
     @property
-    def _naming_parts(self):
-        return naming_template().split("/")
-
-    def _format_naming_part(self, template):
-        values = {
-            "title": clean_title(self.series_title),
-            "year": self.release_year,
-            "imdbid": "",
-            "season": f"{self.season_number:02d}",
-            "episode": f"{self.episode_number:03d}",
-            "language": self.selected_language,
-            "resolution": getattr(self, "_resolution", "unknown"),
-        }
-        for key in values:
-            template = template.replace(f"%{key}%", "{" + key + "}")
-        formatted = template.format(**values)
-        return re.sub(r"\s*\[imdbid-\]\s*", "", formatted).strip()
+    def _episode_path(self):
+        return format_path(
+            self.selected_path,
+            "series",
+            {
+                "title": self.series_title,
+                "year": self.release_year,
+                "imdbid": "",
+                "season": f"{self.season_number:02d}",
+                "episode": f"{self.episode_number:03d}",
+                "language": self.selected_language,
+                "resolution": getattr(self, "_resolution", "unknown"),
+            },
+        )
 
     @property
     def _base_folder(self):
-        path = Path(self.selected_path)
-        if len(self._naming_parts) > 1:
-            path /= self._format_naming_part(self._naming_parts[0])
-        return path
+        return title_folder(self.selected_path, self._episode_path)
 
     @property
     def _folder_path(self):
-        path = self._base_folder
-        for part in self._naming_parts[1:-1]:
-            path /= self._format_naming_part(part)
-        return path
+        return self._episode_path.parent
 
     @property
     def _file_name(self):
-        template, _ = split_template_extension(self._naming_parts[-1])
-        return self._format_naming_part(template)
-
-    @property
-    def _file_extension(self):
-        return naming_extension()
-
-    @property
-    def _episode_path(self):
-        return self._folder_path / f"{self._file_name}.{self._file_extension}"
+        return self._episode_path.stem
 
     @property
     def is_downloaded(self):
