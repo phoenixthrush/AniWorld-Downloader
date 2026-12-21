@@ -205,9 +205,9 @@ class AniworldSeason:
                 url,
                 series=self.series,
                 season=self,
-                title_de=text(class_content(row, "strong", "episode-title-ger"))
-                or None,
-                title_en=text(class_content(row, "span", "episode-title-eng")) or None,
+                # Empty, not None: the row is authoritative, so no episode page fetch.
+                title_de=text(class_content(row, "strong", "episode-title-ger")),
+                title_en=text(class_content(row, "span", "episode-title-eng")),
             )
             for url, row in self._episode_rows.items()
         ]

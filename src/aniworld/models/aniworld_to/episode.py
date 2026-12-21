@@ -411,12 +411,16 @@ class AniworldEpisode:
         return int(match.group()) if match else None
 
     def __extract_title_de(self):
-        """Read the episode's primary title shown by the episode view."""
-        return text(class_content(self._html, "span", "episode-title__main")) or None
+        """Read the German title, which the episode view shows only beside an English one."""
+        if not class_content(self._html, "span", "episode-title__alt"):
+            return ""
+        return text(class_content(self._html, "span", "episode-title__main"))
 
     def __extract_title_en(self):
-        """Read the alternate title shown by the episode view."""
-        return text(class_content(self._html, "span", "episode-title__alt")) or None
+        """Read the English title, the main title when no German one exists."""
+        return text(class_content(self._html, "span", "episode-title__alt")) or text(
+            class_content(self._html, "span", "episode-title__main")
+        )
 
     def provider_link(self, language=None, provider=None):
         """
