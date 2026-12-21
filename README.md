@@ -20,7 +20,7 @@ It runs on **Windows, macOS, and Linux**, with **Docker** and standalone builds 
 
 ![Interactive terminal menu](https://github.com/phoenixthrush/AniWorld-Downloader/blob/models/.github/assets/demo.png?raw=true)
 
-https://github.com/user-attachments/assets/d65c4a5c-827a-45d7-a904-78977fd9aef4
+![AniWorld Downloader Web UI demo](https://github.com/phoenixthrush/AniWorld-Downloader/blob/models/.github/assets/demo.webp?raw=true)
 
 ## Quick Start
 
