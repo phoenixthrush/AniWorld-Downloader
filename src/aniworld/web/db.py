@@ -163,6 +163,15 @@ _TABLES = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS autosync_whitelist (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        series_url TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL DEFAULT '',
+        language TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS autosync_state (
         key TEXT PRIMARY KEY,
         value TEXT
@@ -870,6 +879,29 @@ def remove_autosync_exclusion(series_url=None, exclusion_id=None):
             conn.execute(
                 "DELETE FROM autosync_exclusions WHERE series_url = ?", (series_url,)
             )
+
+
+def get_autosync_whitelist():
+    with session() as conn:
+        return _rows(
+            conn, "SELECT * FROM autosync_whitelist ORDER BY title COLLATE NOCASE"
+        )
+
+
+def add_autosync_whitelist(series_url, title, language):
+    # Adding a followed title again is how its language is changed
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO autosync_whitelist (series_url, title, language) VALUES (?, ?, ?) "
+            "ON CONFLICT(series_url) DO UPDATE SET "
+            "title = excluded.title, language = excluded.language",
+            (series_url, title, language),
+        )
+
+
+def remove_autosync_whitelist(entry_id):
+    with session() as conn:
+        conn.execute("DELETE FROM autosync_whitelist WHERE id = ?", (entry_id,))
 
 
 def get_autosync_state():

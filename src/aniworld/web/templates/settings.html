@@ -397,7 +397,7 @@
           </label>
           <p class="hint" data-i18n="settings.enable_autosync_hint">
             Checks the newest aniworld.to episodes (and S.to, if turned on below) on a schedule and downloads what is
-            missing for series you already have.
+            missing for series you already have or have whitelisted.
             Adds an admin-only Auto-Sync tab.
           </p>
 
@@ -418,6 +418,15 @@
           <p class="hint" data-i18n="settings.autosync_sto_hint">
             Also checks the newest S.to / SerienStream episodes, series and movies alike. A folder whose name matches a
             title on both sites is left alone.
+          </p>
+
+          <label class="checkbox">
+            <input type="checkbox" id="autosyncWhitelistOnly" data-setting="autosync_whitelist_only" />
+            <span data-i18n="settings.autosync_whitelist_only">Auto-Sync: only sync whitelisted titles</span>
+          </label>
+          <p class="hint" data-i18n="settings.autosync_whitelist_only_hint">
+            Ignore titles in your library that are not on the whitelist of the Auto-Sync tab.
+            Whitelisted titles are synced either way.
           </p>
 
           <h3 data-i18n="settings.autosync_schedule">Auto-Sync Schedule</h3>

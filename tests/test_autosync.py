@@ -1117,7 +1117,11 @@ def test_both_feeds_are_checked(feed, sto_feed, downloads):
 
 @pytest.mark.parametrize(
     "excluded",
-    ["https://s.to/serie/breaking-bad", "https://s.to/serie/stream/breaking-bad"],
+    [
+        "https://s.to/serie/breaking-bad",
+        "https://s.to/serie/stream/breaking-bad",
+        "http://s.to/serie/breaking-bad",
+    ],
 )
 def test_an_excluded_sto_series_is_skipped_on_any_mirror(
     feed, sto_feed, downloads, excluded
@@ -1248,3 +1252,223 @@ def test_an_sto_movie_is_season_zero(
         "VOE",
     )
     assert row["status"] == status
+
+
+# ---------------------------------------------------------------------------
+# The whitelist
+#
+# Titles followed by hand, each in one language. They sync without anything on
+# disk, and "whitelist only" makes them the only titles that sync at all.
+# ---------------------------------------------------------------------------
+NARUTO = "https://aniworld.to/anime/stream/naruto"
+
+
+@pytest.fixture
+def whitelist_only(monkeypatch):
+    monkeypatch.setenv("ANIWORLD_AUTOSYNC_WHITELIST_ONLY", "1")
+
+
+def test_whitelist_starts_empty():
+    assert db.get_autosync_whitelist() == []
+
+
+def test_following_a_title_again_changes_its_language():
+    db.add_autosync_whitelist(NARUTO, "Naruto", "German Dub")
+    db.add_autosync_whitelist(NARUTO, "Naruto", "English Sub")
+    rows = db.get_autosync_whitelist()
+    assert len(rows) == 1
+    assert rows[0]["language"] == "English Sub"
+
+
+def test_whitelist_is_listed_alphabetically_and_can_be_removed():
+    db.add_autosync_whitelist("https://x/zebra", "Zebra", "German Dub")
+    db.add_autosync_whitelist("https://x/apple", "apple", "German Dub")
+    rows = db.get_autosync_whitelist()
+    assert [row["title"] for row in rows] == ["apple", "Zebra"]
+    db.remove_autosync_whitelist(rows[0]["id"])
+    assert [row["title"] for row in db.get_autosync_whitelist()] == ["Zebra"]
+
+
+def test_a_followed_title_with_nothing_on_disk_is_queued(feed, monkeypatch, downloads):
+    db.add_autosync_whitelist(NARUTO, "Naruto", "English Dub")
+    feed([entry("Naruto", "naruto", languages=("german", "english"))])
+    announced = []
+    monkeypatch.setattr(
+        autosync,
+        "_announced_episodes",
+        lambda urls, have, **kwargs: announced.append((urls, have)) or [f"{EP}5"],
+    )
+    # With no folder to compare against, the whole series would be queued every run
+    monkeypatch.setattr(
+        autosync,
+        "_missing_episodes",
+        lambda *args, **kwargs: pytest.fail("whole series queued"),
+    )
+    monkeypatch.setattr(
+        autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
+    )
+
+    report = autosync.run_cycle()
+    row = report["results"][0]
+    assert row["status"] == "queued"
+    item = db.get_queue_item(row["queue_id"])
+    assert item["language"] == "English Dub"
+    assert item["custom_path_id"] is None
+    assert announced == [([f"{EP}5"], {})]
+
+
+def test_a_followed_title_in_a_language_the_feed_lacks_is_skipped(feed, downloads):
+    db.add_autosync_whitelist(NARUTO, "Naruto", "English Dub")
+    feed([entry("Naruto", "naruto", languages=("german",))])
+    row = autosync.run_cycle()["results"][0]
+    assert row["status"] == "skipped"
+    assert "This copy is in English Dub" in row["reason"]
+    assert db.get_queue() == []
+
+
+def test_whitelist_only_ignores_the_rest_of_the_library(
+    feed, whitelist_only, downloads
+):
+    (downloads / "Naruto").mkdir()
+    feed([entry("Naruto", "naruto")])
+    assert autosync.find_candidates() == []
+
+
+def test_whitelist_only_still_matches_the_followed_folder(
+    feed, whitelist_only, downloads
+):
+    (downloads / "Naruto").mkdir()
+    (downloads / "One Piece").mkdir()
+    db.add_autosync_whitelist(NARUTO, "Naruto", "English Dub")
+    feed([entry("Naruto", "naruto"), entry("One Piece", "one-piece")])
+
+    candidates = autosync.find_candidates()
+    assert len(candidates) == 1
+    assert candidates[0]["folder"] == downloads / "Naruto"
+    assert "language" not in candidates[0], "the folder decides the language"
+
+
+def test_a_followed_folder_uses_its_detected_language(monkeypatch, feed, downloads):
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    (downloads / "german-dub" / "Naruto").mkdir(parents=True)
+    db.add_autosync_whitelist(NARUTO, "Naruto", "English Dub")
+    feed([entry("Naruto", "naruto", languages=("german", "english"))])
+    monkeypatch.setattr(
+        autosync, "_missing_episodes", lambda series, have, **kwargs: [f"{EP}5"]
+    )
+    monkeypatch.setattr(
+        autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
+    )
+
+    report = autosync.run_cycle()
+    assert [row["language"] for row in report["results"]] == ["German Dub"]
+
+
+def test_an_exclusion_beats_the_whitelist(feed, whitelist_only, downloads):
+    (downloads / "Naruto").mkdir()
+    db.add_autosync_whitelist(NARUTO, "Naruto", "German Dub")
+    db.add_autosync_exclusion(NARUTO, "Naruto")
+    feed([entry("Naruto", "naruto")])
+    assert autosync.find_candidates() == []
+
+
+def test_a_folderless_candidate_never_collides(feed, sto_feed, downloads):
+    db.add_autosync_whitelist(NARUTO, "Naruto", "German Dub")
+    db.add_autosync_whitelist(f"{STO}naruto", "Naruto", "German Dub")
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    candidates = autosync.find_candidates()
+    assert len(candidates) == 2
+    assert all("skip_reason" not in c for c in candidates)
+
+
+@pytest.mark.parametrize(
+    "followed",
+    [
+        "https://s.to/serie/breaking-bad",
+        "https://s.to/serie/stream/breaking-bad",
+        "http://s.to/serie/breaking-bad",
+    ],
+)
+def test_a_followed_sto_series_matches_on_any_mirror(
+    feed, sto_feed, whitelist_only, downloads, followed
+):
+    db.add_autosync_whitelist(followed, "Breaking Bad", "German Dub")
+    feed([])
+    sto_feed([sto_entry("Breaking Bad", "breaking-bad")])
+    candidates = autosync.find_candidates()
+    assert [c["series_url"] for c in candidates] == [f"{STO}breaking-bad"]
+    assert candidates[0]["folder"] is None
+    assert candidates[0]["language"] == "German Dub"
+
+
+def test_whitelist_only_is_off_by_default():
+    from aniworld.web.settings_store import autosync_whitelist_only, read_settings
+
+    assert autosync_whitelist_only() is False
+    assert read_settings()["autosync_whitelist_only"] is False
+
+
+@pytest.fixture
+def autosync_on(monkeypatch):
+    monkeypatch.setenv("ANIWORLD_ENABLE_AUTOSYNC", "1")
+
+
+def test_the_whitelist_api_round_trips(client, autosync_on):
+    response = client.post(
+        "/api/autosync/whitelist",
+        json={"series_url": NARUTO, "title": "Naruto", "language": "German Sub"},
+    )
+    assert response.get_json() == {"ok": True}
+
+    rows = client.get("/api/autosync/whitelist").get_json()["whitelist"]
+    assert [(r["series_url"], r["title"], r["language"]) for r in rows] == [
+        (NARUTO, "Naruto", "German Sub")
+    ]
+    assert set(rows[0]) == {"id", "series_url", "title", "language", "created_at"}
+
+    deleted = client.delete(f"/api/autosync/whitelist/{rows[0]['id']}")
+    assert deleted.get_json() == {"ok": True}
+    assert db.get_autosync_whitelist() == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"language": "German Dub"},
+        {"series_url": NARUTO},
+        {"series_url": NARUTO, "language": "Klingon"},
+        {"series_url": "http://[x", "language": "German Dub"},
+        {"series_url": "https://example.com/anime/naruto", "language": "German Dub"},
+        {"series_url": f"{EP}1", "language": "German Dub"},
+    ],
+)
+def test_the_whitelist_api_rejects_bad_input(client, autosync_on, body):
+    response = client.post("/api/autosync/whitelist", json=body)
+    assert response.status_code == 400
+    assert response.get_json()["error"]
+    assert db.get_autosync_whitelist() == []
+
+
+@pytest.mark.parametrize("language", ["German Sub", "English Sub"])
+def test_an_sto_title_cannot_be_followed_as_a_sub(client, autosync_on, language):
+    response = client.post(
+        "/api/autosync/whitelist",
+        json={"series_url": "https://s.to/serie/breaking-bad", "language": language},
+    )
+    assert response.status_code == 400
+    assert response.get_json()["error"] == (
+        "S.to titles can only be followed in German Dub or English Dub."
+    )
+
+
+def test_the_whitelist_api_is_hidden_while_autosync_is_off(client):
+    assert client.get("/api/autosync/whitelist").status_code == 404
+
+
+def test_the_whitelist_api_is_for_admins():
+    from aniworld.web.views import ADMIN_ENDPOINTS
+
+    assert {"api.list_whitelist", "api.add_whitelist", "api.delete_whitelist"} <= (
+        ADMIN_ENDPOINTS
+    )

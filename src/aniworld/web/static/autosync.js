@@ -1,11 +1,13 @@
-/* Auto-Sync page: status, last report and the exclusion list. */
+/* Auto-Sync page: status, last report, the whitelist and the exclusion list. */
 
 (function () {
   const el = (id) => document.getElementById(id);
 
   const syncNowBtn = el("syncNowBtn");
   const exclusionsBody = el("exclusionsBody");
+  const whitelistBody = el("whitelistBody");
   let excludedUrls = new Set();
+  let whitelistedUrls = new Set();
 
   // While a run is going, poll often enough to feel live
   const IDLE_POLL = 30000;
@@ -169,19 +171,47 @@
       .join("");
   }
 
-  /* ===== Adding an exclusion =====
-     Auto-Sync keys exclusions by series URL, so titles are looked up through
-     the normal aniworld and S.to search to get one. */
-  const searchInput = el("excludeSearch");
-  const searchBtn = el("excludeSearchBtn");
-  const searchResults = el("excludeResults");
+  /* ===== Whitelist ===== */
+  async function loadWhitelist() {
+    let data;
+    try {
+      data = await apiFetch("/api/autosync/whitelist");
+    } catch (error) {
+      showToast(error.message);
+      return;
+    }
 
-  async function searchTitles() {
-    const keyword = searchInput.value.trim();
+    const rows = data.whitelist || [];
+    whitelistedUrls = new Set(rows.map((row) => row.series_url));
+    if (!rows.length) {
+      whitelistBody.innerHTML = `<tr class="empty-row"><td colspan="4">${t("autosync.no_whitelist", "Nothing whitelisted.")}</td></tr>`;
+      return;
+    }
+
+    whitelistBody.innerHTML = rows
+      .map(
+        (row) => `
+        <tr>
+          <td>${esc(row.title || "-")}</td>
+          <td>${esc(row.language || "-")}</td>
+          <td><a href="${esc(row.series_url)}" target="_blank" rel="noopener noreferrer">${esc(row.series_url)}</a></td>
+          <td>
+            <button class="btn btn-danger" data-remove="${row.id}">${t("common.remove", "Remove")}</button>
+          </td>
+        </tr>`
+      )
+      .join("");
+  }
+
+  /* ===== Adding to a list =====
+     Auto-Sync keys both lists by series URL, so titles are looked up through
+     the normal aniworld and S.to search to get one. */
+  async function searchTitles(input, button, container, render) {
+    const keyword = input.value.trim();
     if (!keyword) return;
 
-    searchBtn.disabled = true;
-    searchResults.innerHTML = `<div class="empty-state">${t("common.loading", "Loading...")}</div>`;
+    button.disabled = true;
+    container.innerHTML = `<div class="empty-state">${t("common.loading", "Loading...")}</div>`;
     try {
       // One site being down should not hide the other's results
       const sites = await Promise.allSettled(
@@ -189,71 +219,111 @@
       );
       const found = sites.filter((site) => site.status === "fulfilled");
       if (!found.length) throw sites[0].reason;
-      renderSearchResults(found.flatMap((site) => (site.value.results || []).slice(0, 6)));
+      render(found.flatMap((site) => (site.value.results || []).slice(0, 6)));
     } catch (error) {
-      searchResults.innerHTML = `<div class="empty-state">${esc(error.message)}</div>`;
+      container.innerHTML = `<div class="empty-state">${esc(error.message)}</div>`;
     } finally {
-      searchBtn.disabled = false;
+      button.disabled = false;
     }
   }
 
-  function renderSearchResults(results) {
+  function renderSearchResults(container, results, listedUrls, addLabel, listedLabel) {
     if (!results.length) {
-      searchResults.innerHTML = `<div class="empty-state">${t("index.no_results", "No results found.")}</div>`;
+      container.innerHTML = `<div class="empty-state">${t("index.no_results", "No results found.")}</div>`;
       return;
     }
 
-    searchResults.innerHTML = results
+    container.innerHTML = results
       .slice(0, 12)
       .map((item) => {
-        const already = excludedUrls.has(item.url);
+        const already = listedUrls.has(item.url);
         const title = decodeEntities(item.title);
         return `
           <div class="exclude-result">
             <span class="exclude-result-title" title="${esc(title)}">${esc(title)}</span>
             <button class="btn btn-ghost" data-add-url="${esc(item.url)}"
               data-add-title="${esc(title)}" ${already ? "disabled" : ""}>
-              ${already ? t("autosync.already_excluded", "Excluded") : t("autosync.exclude", "Exclude")}
+              ${already ? listedLabel : addLabel}
             </button>
           </div>`;
       })
       .join("");
   }
 
-  searchBtn.addEventListener("click", searchTitles);
-  searchInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") searchTitles();
-  });
+  // Adds the clicked search result to a list and reloads that list
+  function onAdd(container, url, body, addedMessage, listedLabel, reload) {
+    container.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-add-url]");
+      if (!button) return;
+      button.disabled = true;
+      try {
+        await apiSend(url, "POST", {
+          series_url: button.dataset.addUrl,
+          title: button.dataset.addTitle,
+          ...body()
+        });
+        showToast(addedMessage());
+        button.textContent = listedLabel();
+        await reload();
+      } catch (error) {
+        showToast(error.message);
+        button.disabled = false;
+      }
+    });
+  }
 
-  searchResults.addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-add-url]");
-    if (!button) return;
-    button.disabled = true;
-    try {
-      await apiSend("/api/autosync/exclusions", "POST", {
-        series_url: button.dataset.addUrl,
-        title: button.dataset.addTitle
-      });
-      showToast(t("autosync.added", "Excluded from Auto-Sync"));
-      button.textContent = t("autosync.already_excluded", "Excluded");
-      await loadExclusions();
-    } catch (error) {
-      showToast(error.message);
-      button.disabled = false;
-    }
-  });
+  function onRemove(tbody, url, reload) {
+    tbody.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-remove]");
+      if (!button) return;
+      try {
+        await apiSend(`${url}/${button.dataset.remove}`, "DELETE");
+        reload();
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
+  }
 
-  exclusionsBody.addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-remove]");
-    if (!button) return;
-    try {
-      await apiSend(`/api/autosync/exclusions/${button.dataset.remove}`, "DELETE");
-      loadExclusions();
-    } catch (error) {
-      showToast(error.message);
-    }
-  });
+  function wireSearch(input, button, search) {
+    button.addEventListener("click", search);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") search();
+    });
+  }
+
+  /* Exclusions */
+  const searchInput = el("excludeSearch");
+  const searchBtn = el("excludeSearchBtn");
+  const searchResults = el("excludeResults");
+  const excludedLabel = () => t("autosync.already_excluded", "Excluded");
+
+  wireSearch(searchInput, searchBtn, () =>
+    searchTitles(searchInput, searchBtn, searchResults, (results) =>
+      renderSearchResults(searchResults, results, excludedUrls, t("autosync.exclude", "Exclude"), excludedLabel())
+    )
+  );
+  onAdd(searchResults, "/api/autosync/exclusions", () => ({}),
+    () => t("autosync.added", "Excluded from Auto-Sync"), excludedLabel, loadExclusions);
+  onRemove(exclusionsBody, "/api/autosync/exclusions", loadExclusions);
+
+  /* Whitelist */
+  const whitelistInput = el("whitelistSearch");
+  const whitelistBtn = el("whitelistSearchBtn");
+  const whitelistResults = el("whitelistResults");
+  const whitelistLanguage = el("whitelistLanguage");
+  const whitelistedLabel = () => t("autosync.already_whitelisted", "Whitelisted");
+
+  wireSearch(whitelistInput, whitelistBtn, () =>
+    searchTitles(whitelistInput, whitelistBtn, whitelistResults, (results) =>
+      renderSearchResults(whitelistResults, results, whitelistedUrls, t("autosync.whitelist_add", "Add"), whitelistedLabel())
+    )
+  );
+  onAdd(whitelistResults, "/api/autosync/whitelist", () => ({ language: whitelistLanguage.value }),
+    () => t("autosync.whitelist_added", "Added to the whitelist"), whitelistedLabel, loadWhitelist);
+  onRemove(whitelistBody, "/api/autosync/whitelist", loadWhitelist);
 
   load();
+  loadWhitelist();
   loadExclusions();
 })();

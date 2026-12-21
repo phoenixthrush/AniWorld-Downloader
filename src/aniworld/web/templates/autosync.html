@@ -34,7 +34,7 @@
       </li>
     </ol>
     <p class="hint" data-i18n="autosync.how_note">
-      There is no list of titles to maintain. Your library is the list, and anything you exclude below is skipped.
+      Your library is the list, plus anything you add to the whitelist below, and anything you exclude is skipped.
       Only aniworld.to titles are covered, plus S.to titles if that is turned on in the settings, since only these
       sites publish a newest-episodes list.
     </p>
@@ -77,6 +77,41 @@
       </div>
     </div>
     <div id="syncReport" class="sync-report"></div>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n="autosync.whitelist_title">Whitelist</h2>
+    <p class="hint" data-i18n="autosync.whitelist_hint">
+      Whitelisted titles are synced whenever the newest episodes list announces them, even if they are not in your
+      library yet. Then the announced episodes are downloaded in the language you pick here, into the default download
+      folder. If the title is already on disk, your existing files decide the language. S.to titles also need
+      "Auto-Sync: also check S.to" in the settings. Excluded titles are still skipped.
+    </p>
+
+    <div class="inline-form">
+      <input type="text" id="whitelistSearch" placeholder="Search a title to follow..."
+        data-i18n-placeholder="autosync.whitelist_search_placeholder" />
+      <select id="whitelistLanguage" aria-label="Language">
+        <option value="German Dub">German Dub</option>
+        <option value="English Dub">English Dub</option>
+        <option value="German Sub">German Sub</option>
+        <option value="English Sub">English Sub</option>
+      </select>
+      <button class="btn btn-primary" id="whitelistSearchBtn" data-i18n="index.search">Search</button>
+    </div>
+    <div id="whitelistResults" class="exclude-results"></div>
+
+    <table class="data-table stacked-table">
+      <thead>
+        <tr>
+          <th data-i18n="autosync.title_column">Title</th>
+          <th data-i18n="autosync.language_column">Language</th>
+          <th data-i18n="autosync.url_column">URL</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="whitelistBody"></tbody>
+    </table>
   </section>
 
   <section class="card">

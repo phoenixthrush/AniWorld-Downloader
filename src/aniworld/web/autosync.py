@@ -8,8 +8,11 @@ complete without tracking it by hand.
 The schedule is either an interval (every 24 hours by default) or fixed times
 in cron form ("every monday and friday at 22:00"). See schedule.py.
 
-Nothing is tracked explicitly: the library is the whitelist and the exclusion
-list is the only opt-out.
+By default the library is the whitelist and the exclusion list is the only
+opt-out. Titles can also be followed by hand on the Auto-Sync whitelist, each in
+one language, so a series is synced before anything of it is on disk. With
+"whitelist only" on, the library stops counting and only those titles are
+synced. An exclusion always wins over the whitelist.
 
 By default a hit queues everything the series is missing, so one episode on disk
 is enough to pull the rest in. The "only new episodes" setting narrows that to
@@ -40,6 +43,7 @@ from .settings_store import (
     autosync_new_only,
     autosync_schedule_description,
     autosync_sto,
+    autosync_whitelist_only,
 )
 
 logger = get_logger(__name__)
@@ -246,6 +250,11 @@ def _fetch_feeds(failed_feeds):
     return episodes
 
 
+def _canonical(url):
+    """The feed always says https://serienstream.to, a stored URL may name a mirror or alias."""
+    return STO_HOST_RE.sub("https://serienstream.to", normalize_url(url), count=1)
+
+
 def find_candidates(failed_feeds=None):
     """One candidate per copy of a series that the feed has new episodes for.
 
@@ -257,16 +266,19 @@ def find_candidates(failed_feeds=None):
     so every copy gets its own candidate rather than the first match standing in
     for all of them.
 
+    A whitelisted series that matches no folder still gets one candidate
+    without a folder, downloaded in the language it was followed in.
+
     Feeds that could not be fetched are appended to failed_feeds.
     """
     episodes = _fetch_feeds(failed_feeds)
 
     folders = _library_folders()
-    # The feed always says serienstream.to, an exclusion may name a mirror or alias
-    excluded = {
-        STO_HOST_RE.sub(r"\1serienstream.to", normalize_url(url), count=1)
-        for url in db.excluded_series_urls()
+    excluded = {_canonical(url) for url in db.excluded_series_urls()}
+    whitelist = {
+        _canonical(row["series_url"]): row for row in db.get_autosync_whitelist()
     }
+    whitelist_only = autosync_whitelist_only()
 
     # A series shows up once per new episode. Collapse the feed first, keeping
     # every URL so the "only new episodes" mode has the full set, and merging
@@ -278,6 +290,8 @@ def find_candidates(failed_feeds=None):
             continue
         series_url = _series_url(entry["url"])
         if series_url in excluded:
+            continue
+        if whitelist_only and series_url not in whitelist:
             continue
 
         labels = {
@@ -299,9 +313,11 @@ def find_candidates(failed_feeds=None):
 
     candidates = []
     for record in announced.values():
+        matched = False
         for folder, path_id, lang_folder, root_name in folders:
             if not folder_matches_title(folder.name, record["title"]):
                 continue
+            matched = True
             candidates.append(
                 {
                     **record,
@@ -311,6 +327,22 @@ def find_candidates(failed_feeds=None):
                     "root_name": root_name,
                 }
             )
+        followed = whitelist.get(record["series_url"])
+        if followed and not matched:
+            # Nothing on disk to read a language from, so the stored one is used
+            # and the download goes to the default path. Only the announced
+            # episodes are queued: with no folder to compare against, the whole
+            # series would be queued again on every run.
+            candidates.append(
+                {
+                    **record,
+                    "folder": None,
+                    "custom_path_id": None,
+                    "lang_folder": None,
+                    "root_name": "Default",
+                    "language": followed["language"],
+                }
+            )
 
     # An anime and a show of the same name both match one folder. Queueing
     # either could fill it with the wrong series, so neither is.
@@ -318,6 +350,8 @@ def find_candidates(failed_feeds=None):
     for found in candidates:
         series_per_folder.setdefault(found["folder"], set()).add(found["series_url"])
     for found in candidates:
+        if found["folder"] is None:
+            continue
         if len(series_per_folder[found["folder"]]) > 1:
             found["skip_reason"] = (
                 "This folder matches more than one series in the newest episodes: "
@@ -411,17 +445,21 @@ def _handle(candidate, provider_name):
     if candidate.get("skip_reason"):
         return {**report, "status": "skipped", "reason": candidate["skip_reason"]}
 
-    # Files tagged with their source URL tell an aniworld copy from an s.to one
-    sample = _first_video_file(candidate["folder"])
-    source = episode_url_from_file(sample) if sample else None
-    if source and is_sto_host(source) != is_sto_host(series_url):
-        return {
-            **report,
-            "status": "skipped",
-            "reason": f"The files in this folder came from another site ({source}).",
-        }
-
-    have_languages = detect_languages(candidate["folder"], candidate["lang_folder"])
+    folder = candidate["folder"]
+    if folder is None:
+        # A whitelisted title with nothing on disk yet
+        have_languages = {candidate["language"]}
+    else:
+        # Files tagged with their source URL tell an aniworld copy from an s.to one
+        sample = _first_video_file(folder)
+        source = episode_url_from_file(sample) if sample else None
+        if source and is_sto_host(source) != is_sto_host(series_url):
+            return {
+                **report,
+                "status": "skipped",
+                "reason": f"The files in this folder came from another site ({source}).",
+            }
+        have_languages = detect_languages(folder, candidate["lang_folder"])
     if not have_languages:
         # Guessing here could pull a whole series in a language you never watch
         return {
@@ -453,10 +491,10 @@ def _handle(candidate, provider_name):
             "reason": "This copy is already in the queue.",
         }
 
-    have = episode_files_in_folder(candidate["folder"])
+    have = episode_files_in_folder(folder) if folder is not None else {}
     series = resolve_provider(series_url).series_cls(url=series_url)
     ambiguous = set()
-    if autosync_new_only():
+    if autosync_new_only() or folder is None:
         valid_urls = [
             url
             for url, langs in candidate.get("new_episodes_with_langs", {}).items()
