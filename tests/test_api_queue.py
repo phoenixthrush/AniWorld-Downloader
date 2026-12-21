@@ -122,6 +122,17 @@ def test_english_sub_works_again_once_re_enabled(client, monkeypatch):
     )
 
 
+def test_all_languages_is_queued_even_when_english_sub_is_disabled(client, monkeypatch):
+    """The worker leaves English Sub out on its own, the request is fine."""
+    monkeypatch.setenv("ANIWORLD_DISABLE_ENGLISH_SUB", "1")
+    response = client.post(
+        "/api/download", json={"episodes": ["x"], "language": "All Languages"}
+    )
+    assert response.status_code == 200
+    item = db.get_queue_item(response.get_json()["queue_id"])
+    assert item["language"] == "All Languages"
+
+
 def test_a_custom_path_is_remembered(client, tmp_path):
     path_id = db.add_custom_path("Movies", str(tmp_path))
     queue_id = client.post(
