@@ -20,6 +20,8 @@
   const languageSelect = el("languageSelect");
   const providerSelect = el("providerSelect");
   const languageProviderRow = el("languageProviderRow");
+  const allLanguagesRow = el("allLanguagesRow");
+  const allLanguages = el("allLanguages");
   const mangaFireRow = el("mangaFireRow");
   const customPathRow = el("customPathRow");
   const customPathSelect = el("customPathSelect");
@@ -96,6 +98,9 @@
   }
 
   const isMangaFire = (url) => url.includes("mangafire.to/");
+
+  // Queue language that downloads every language an episode offers (web/worker.py)
+  const ALL_LANGUAGES = "All Languages";
 
   /* ===== Site switch ===== */
   function moveThumb() {
@@ -487,6 +492,8 @@
     accordion.innerHTML = "";
     selectAll.checked = false;
     seasons = [];
+    allLanguages.checked = false;
+    languageSelect.closest(".field").hidden = false;
     episodeCache = {};
     episodeLoads = {};
     availableProviders = null;
@@ -512,7 +519,11 @@
   }
 
   function updateProviderSelect() {
-    const forLanguage = availableProviders && availableProviders[languageSelect.value];
+    const forLanguage =
+      availableProviders &&
+      (allLanguages.checked
+        ? [...new Set(Object.values(availableProviders).flat())]
+        : availableProviders[languageSelect.value]);
     if (forLanguage && forLanguage.length) {
       fillProviderSelect(forLanguage);
     } else if (!["megakino", "moflix"].includes(currentSite)) {
@@ -586,6 +597,10 @@
   }
 
   languageSelect.addEventListener("change", updateProviderSelect);
+  allLanguages.addEventListener("change", () => {
+    languageSelect.closest(".field").hidden = allLanguages.checked;
+    updateProviderSelect();
+  });
 
   async function openSeries(url) {
     const token = ++openToken;
@@ -598,6 +613,7 @@
     const fixed = fixedStream(url);
     const manga = isMangaFire(url);
     languageProviderRow.hidden = Boolean(fixed) || manga;
+    allLanguagesRow.hidden = languageProviderRow.hidden;
     mangaFireRow.hidden = !manga;
     if (!fixed && !manga) {
       rebuildLanguageOptions();
@@ -1006,7 +1022,13 @@
       episodes,
       title: seriesTitle,
       series_url: seriesUrl,
-      language: fixed ? fixed.language : manga ? "MangaFire" : languageSelect.value,
+      language: fixed
+        ? fixed.language
+        : manga
+          ? "MangaFire"
+          : allLanguages.checked
+            ? ALL_LANGUAGES
+            : languageSelect.value,
       provider: fixed ? fixed.provider : manga ? "MangaFire" : providerSelect.value
     };
     if (manga) body.mangafire_format = el("mangaFireFormat").value;
