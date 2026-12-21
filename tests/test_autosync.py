@@ -1056,3 +1056,195 @@ def test_the_notice_disappears_once_separation_is_on(client, monkeypatch):
     monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
     body = client.get("/autosync").get_data(as_text=True)
     assert "autosync.mixed_languages" not in body
+
+
+# ---------------------------------------------------------------------------
+# serienstream.to
+#
+# Opt-in, so an upgrade keeps checking aniworld only. A site that is down must
+# not take the other one with it.
+# ---------------------------------------------------------------------------
+STO = "https://serienstream.to/serie/"
+
+
+@pytest.fixture
+def sto_feed(monkeypatch):
+    """Switch s.to on and replace its feed with a fixed list."""
+    monkeypatch.setenv("ANIWORLD_AUTOSYNC_STO", "1")
+
+    def use(entries):
+        monkeypatch.setattr(autosync, "fetch_new_sto_episodes", lambda: entries)
+
+    return use
+
+
+def sto_entry(title, slug, languages=("german",), season=1, episode=5):
+    return {
+        "title": title,
+        "url": f"{STO}{slug}/staffel-{season}/episode-{episode}",
+        "languages": list(languages),
+    }
+
+
+def test_sto_is_off_by_default(feed, monkeypatch, downloads):
+    from aniworld.web.settings_store import autosync_sto, read_settings
+
+    assert autosync_sto() is False
+    assert read_settings()["autosync_sto"] is False
+
+    def explode():
+        raise AssertionError("s.to must not be fetched while it is off")
+
+    monkeypatch.setattr(autosync, "fetch_new_sto_episodes", explode)
+    (downloads / "Naruto").mkdir()
+    feed([entry("Naruto", "naruto")])
+    assert len(autosync.find_candidates()) == 1
+
+
+def test_both_feeds_are_checked(feed, sto_feed, downloads):
+    (downloads / "Naruto").mkdir()
+    (downloads / "Breaking Bad").mkdir()
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Breaking Bad", "breaking-bad", languages=("english",))])
+
+    candidates = {c["title"]: c for c in autosync.find_candidates()}
+    assert candidates["Breaking Bad"]["series_url"] == f"{STO}breaking-bad"
+    assert candidates["Breaking Bad"]["new_languages"] == {"English Dub"}
+    assert (
+        candidates["Naruto"]["series_url"] == "https://aniworld.to/anime/stream/naruto"
+    )
+
+
+@pytest.mark.parametrize(
+    "excluded",
+    ["https://s.to/serie/breaking-bad", "https://s.to/serie/stream/breaking-bad"],
+)
+def test_an_excluded_sto_series_is_skipped_on_any_mirror(
+    feed, sto_feed, downloads, excluded
+):
+    (downloads / "Breaking Bad").mkdir()
+    db.add_autosync_exclusion(excluded, "Breaking Bad")
+    feed([])
+    sto_feed([sto_entry("Breaking Bad", "breaking-bad")])
+    assert autosync.find_candidates() == []
+
+
+@pytest.mark.parametrize("down", ["aniworld", "sto"])
+def test_one_feed_down_does_not_stop_the_other(feed, sto_feed, downloads, down):
+    (downloads / "Naruto").mkdir()
+    (downloads / "Breaking Bad").mkdir()
+    feed(None if down == "aniworld" else [entry("Naruto", "naruto")])
+    sto_feed(None if down == "sto" else [sto_entry("Breaking Bad", "breaking-bad")])
+
+    failed = []
+    candidates = autosync.find_candidates(failed)
+    assert failed == ["aniworld.to" if down == "aniworld" else "s.to"]
+    assert [c["title"] for c in candidates] == [
+        "Breaking Bad" if down == "aniworld" else "Naruto"
+    ]
+
+
+def test_a_cycle_reports_the_feed_that_was_down(feed, sto_feed, downloads):
+    feed([])
+    sto_feed(None)
+    report = autosync.run_cycle()
+    assert "error" not in report
+    assert report["results"] == [
+        {
+            "title": "s.to",
+            "series_url": "",
+            "where": "",
+            "status": "error",
+            "reason": "Could not fetch the newest episodes from s.to.",
+        }
+    ]
+
+
+def test_every_feed_down_still_fails_the_run(feed, sto_feed):
+    feed(None)
+    sto_feed(None)
+    with pytest.raises(RuntimeError, match="aniworld.to and s.to"):
+        autosync.find_candidates()
+
+
+def test_the_aniworld_only_error_is_unchanged(feed):
+    feed(None)
+    with pytest.raises(
+        RuntimeError, match="^Could not fetch the newest episodes from aniworld.to$"
+    ):
+        autosync.find_candidates()
+
+
+def test_a_folder_matching_two_series_is_left_alone(feed, sto_feed, downloads):
+    """An anime and a show of the same name must not both fill one folder."""
+    (downloads / "Naruto").mkdir()
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+
+    report = autosync.run_cycle()
+    assert report["queued"] == 0
+    assert [row["status"] for row in report["results"]] == ["skipped", "skipped"]
+    assert "matches more than one series" in report["results"][0]["reason"]
+    assert db.get_queue() == []
+
+
+def test_a_folder_downloaded_from_aniworld_is_not_synced_from_sto(
+    monkeypatch, downloads
+):
+    folder = downloads / "german-dub" / "Naruto"
+    folder.mkdir(parents=True)
+    (folder / "Naruto S01E01.mkv").write_bytes(b"x")
+    monkeypatch.setattr(
+        autosync,
+        "episode_url_from_file",
+        lambda path: "https://aniworld.to/anime/stream/naruto/staffel-1/episode-1",
+    )
+    row = autosync._handle(
+        {
+            **candidate(folder, {"German Dub"}, lang_folder="german-dub"),
+            "series_url": f"{STO}naruto",
+        },
+        "VOE",
+    )
+    assert row["status"] == "skipped"
+    assert "came from another site" in row["reason"]
+
+
+def test_sto_german_sub_is_never_queued(sto_feed, feed, downloads, monkeypatch):
+    """s.to can only download dubs, a Ger-Sub row must not reach a German Sub copy."""
+    from aniworld import search
+
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    (downloads / "german-sub" / "Das heilige Juwel").mkdir(parents=True)
+    html = (
+        '<tr><td>x</td><td><a href="/serie/das-heilige-juwel/staffel-1/episode-4">'
+        'Das heilige Juwel</a></td><td><svg><use href="#icon-flag-english-german">'
+        "</use></svg></td></tr>"
+    )
+    feed([])
+    sto_feed(search._parse_sto_feed(html))
+
+    report = autosync.run_cycle()
+    assert report["results"][0]["status"] == "skipped"
+    assert db.get_queue() == []
+
+
+@pytest.mark.parametrize("on_disk,status", [((0, 1), "up-to-date"), (None, "queued")])
+def test_an_sto_movie_is_season_zero(
+    monkeypatch, new_only, german_folder, on_disk, status
+):
+    """s.to lists its movies as staffel-0, which the files call S00Exx."""
+    _on_disk(monkeypatch, *([on_disk] if on_disk else []))
+    row = autosync._handle(
+        {
+            **candidate(
+                german_folder,
+                {"German Dub"},
+                lang_folder="german-dub",
+                new_urls=[f"{STO}das-dschungelbuch/staffel-0/episode-1"],
+            ),
+            "series_url": f"{STO}das-dschungelbuch",
+        },
+        "VOE",
+    )
+    assert row["status"] == status

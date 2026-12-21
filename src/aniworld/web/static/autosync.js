@@ -171,7 +171,7 @@
 
   /* ===== Adding an exclusion =====
      Auto-Sync keys exclusions by series URL, so titles are looked up through
-     the normal aniworld search to get one. */
+     the normal aniworld and S.to search to get one. */
   const searchInput = el("excludeSearch");
   const searchBtn = el("excludeSearchBtn");
   const searchResults = el("excludeResults");
@@ -183,11 +183,13 @@
     searchBtn.disabled = true;
     searchResults.innerHTML = `<div class="empty-state">${t("common.loading", "Loading...")}</div>`;
     try {
-      const data = await apiSend("/api/search", "POST", {
-        keyword,
-        site: "aniworld"
-      });
-      renderSearchResults(data.results || []);
+      // One site being down should not hide the other's results
+      const sites = await Promise.allSettled(
+        ["aniworld", "sto"].map((site) => apiSend("/api/search", "POST", { keyword, site }))
+      );
+      const found = sites.filter((site) => site.status === "fulfilled");
+      if (!found.length) throw sites[0].reason;
+      renderSearchResults(found.flatMap((site) => (site.value.results || []).slice(0, 6)));
     } catch (error) {
       searchResults.innerHTML = `<div class="empty-state">${esc(error.message)}</div>`;
     } finally {
