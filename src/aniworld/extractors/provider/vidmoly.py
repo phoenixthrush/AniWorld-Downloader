@@ -20,7 +20,8 @@ PREVIEW_IMAGE_PATTERN = re.compile(
 # -----------------------------
 def _get_headers():
     """Return headers for Vidmoly requests."""
-    return {"Referer": "https://vidmoly.biz"}
+    # vidmoly answers br when offered, and nothing here can decode brotli
+    return {"Referer": "https://vidmoly.biz", "Accept-Encoding": "gzip, deflate"}
 
 
 def _extract_regex(pattern, content, name, url):
