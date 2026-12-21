@@ -39,6 +39,8 @@ def _extract_menu_languages(provider_name: str, provider_data: dict) -> list[str
                 label = "German Dub"
             elif audio_lower == "english":
                 label = "English Dub"
+            elif audio_lower == "japanese":
+                label = "German Sub"
             else:
                 continue
 

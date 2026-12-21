@@ -681,6 +681,26 @@ def test_full_download_records_its_source_episode(
     assert episode._episode_path.read_bytes() == b"downloaded video"
 
 
+def test_german_sub_download_tags_japanese_audio_and_german_video(
+    model, tmp_path, monkeypatch, download_platform
+):
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title} S{season}E{episode}.mkv")
+    episode = make_episode(model, tmp_path)
+    episode.selected_language = "German Sub"
+    monkeypatch.setattr(type(episode), "provider_attempt_order", lambda self: ("VOE",))
+    monkeypatch.setattr(type(episode), "stream_url", "https://example.test/video.m3u8")
+    metadata = []
+
+    def download(stream_url, temp_full, input_kwargs, headers, stream_metadata, *args):
+        metadata.append(stream_metadata)
+        temp_full.write_bytes(b"downloaded video")
+
+    monkeypatch.setattr(common, "_download_full_stream", download)
+    episode.download()
+    assert metadata[0]["metadata:s:a:0"] == "language=jpn"
+    assert metadata[0]["metadata:s:v:0"] == "language=deu"
+
+
 @pytest.mark.usefixtures("untagged_downloads")
 def test_adding_audio_to_a_legacy_file_keeps_its_path_and_records_source(
     model, tmp_path, monkeypatch, download_platform

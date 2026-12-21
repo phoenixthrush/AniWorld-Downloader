@@ -1404,15 +1404,20 @@ def download(self):
                     audio_enum, sub_enum = self._normalize_language(
                         self.selected_language
                     )
-                    audio_code = {"German": "deu", "English": "eng"}.get(
-                        getattr(audio_enum, "value", None)
-                    )
+                    audio_code = {
+                        "German": "deu",
+                        "English": "eng",
+                        "Japanese": "jpn",
+                    }.get(getattr(audio_enum, "value", None))
                     if not audio_code:
                         raise ValueError(
                             f"Unsupported audio language for serienstream.to: {audio_enum}"
                         )
-                    wants_clean_video = True
-                    sub_video_code = None
+                    # German Sub burns German subtitles into the video track
+                    sub_video_code = {"German": "deu"}.get(
+                        getattr(sub_enum, "value", None)
+                    )
+                    wants_clean_video = sub_video_code is None
                 else:
                     selected_key = INVERSE_LANG_LABELS[self.selected_language]
                     audio_enum, sub_enum = LANG_KEY_MAP[selected_key]
