@@ -102,3 +102,59 @@ def test_gxplayer_stream_url_uses_m3u8_extension(monkeypatch):
     assert url == (
         "https://watch.gxplayer.xyz/m3u8/3/abc123/master.m3u8?s=1&id=11407&cache=1"
     )
+
+
+@pytest.mark.parametrize(
+    "url, valid",
+    [
+        ("https://megakino.example/films/205-deadpool.html", True),
+        ("https://megakino.example/serials/1421-breaking-bad-staffel-5.html", True),
+        ("https://megakino.example/drama/1424-breaking-bad-staffel-2.html", True),
+        ("https://megakino.example/science-fiction/9-x.html#mkep=3", True),
+        ("https://megakino.example/drama/", False),
+        ("https://megakino.example/drama/page/2/", False),
+        ("https://megakino.example/films/rss.xml", False),
+        ("https://megakino.example/index.php?do=feedback", False),
+    ],
+)
+def test_title_urls_match_under_any_genre_path(url, valid):
+    from aniworld.providers import resolve_provider
+
+    assert MegaKinoEpisode.is_valid_megakino_series_url(url) is valid
+    if valid:
+        assert resolve_provider(url).name == "MegaKino"
+
+
+def test_serial_metadata_skips_empty_spans_and_the_site_category(monkeypatch):
+    # Serial pages print an empty directors span right before the actors.
+    html = """
+        <div class="pmovie__genres" itemprop="genre">Serien / Drama</div>
+        <span itemprop="directors"></span>
+        <span itemprop="actors"><a href="/xfsearch/cast/Bryan%20Cranston/">Bryan Cranston</a>, <a href="/xfsearch/cast/Aaron%20Paul/">Aaron Paul</a></span>
+        <span itemprop="productionCompany"></span>
+    """
+    monkeypatch.setattr(MegaKinoEpisode, "_html", property(lambda self: html))
+    episode = MegaKinoEpisode("https://megakino.example/drama/1424-breaking-bad.html")
+
+    assert episode.directors is None
+    assert episode.actors == ["Bryan Cranston", "Aaron Paul"]
+    assert episode.producer is None
+    assert episode.genres == ["Drama"]
+
+
+def test_web_seasons_list_serials_under_genre_paths(monkeypatch):
+    from aniworld.providers import resolve_provider
+    from aniworld.web.views.api_media import _single_page_seasons
+
+    html = """
+        <select class="se-select"><option value="ep1">Episode 1</option></select>
+        <select class="mr-select" id="ep1">
+            <option value="https://voe.sx/e/first">VOE</option>
+        </select>
+    """
+    monkeypatch.setattr(MegaKinoEpisode, "_html", property(lambda self: html))
+    url = "https://megakino.example/drama/1424-breaking-bad-staffel-2.html"
+
+    assert _single_page_seasons(resolve_provider(url), url) == [
+        {"url": url, "season_number": 1, "episode_count": 1, "are_movies": False}
+    ]
