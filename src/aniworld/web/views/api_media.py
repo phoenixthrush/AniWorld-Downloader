@@ -18,6 +18,10 @@ from ...config import CA_CERT_BUNDLE, DEFAULT_USER_AGENT, GLOBAL_SESSION
 from ...extractors.provider.hanime_tv import fetch_hanime_trending
 from ...logger import get_logger
 from ...models.common import clean_title
+from ...models.filmpalast_to.episode import (
+    EPISODE_SLUG_SUFFIX,
+    EPISODE_TITLE_SUFFIX,
+)
 from ...models.mangafire_to.series import _get as get_mangafire
 from ...models.moflix_stream.http import MoflixError
 from ...providers import normalize_url, resolve_provider
@@ -115,12 +119,27 @@ def search():
                 }
                 for item in sitesearch.search(site, keyword, raise_errors=True)
             ]
+            if site == "filmpalast":
+                results = _one_per_show(results)
     except MoflixError as exc:
         return jsonify({"error": str(exc)}), 502
     except Exception as exc:
         logger.warning("Search on %s failed (%s)", site, type(exc).__name__)
         return jsonify({"error": f"Search on {site} failed. Please try again."}), 502
     return jsonify({"results": results})
+
+
+def _one_per_show(results):
+    """FilmPalast finds single episodes, each page opens the whole series."""
+    shows = {}
+    for result in results:
+        url = result["url"]
+        show = EPISODE_SLUG_SUFFIX.sub("", url)
+        if show != url:
+            title = EPISODE_TITLE_SUFFIX.sub("", result["title"])
+            result = {**result, "title": title}
+        shows.setdefault((show, show != url), result)
+    return list(shows.values())
 
 
 def _search_hanime(keyword):
@@ -180,7 +199,11 @@ def series():
         found = _series_model(provider, url)
         return jsonify(
             {
-                "title": found.title,
+                "title": (
+                    found.series_title
+                    if provider.name == "FilmPalast" and found.is_series
+                    else found.title
+                ),
                 "poster_url": media.proxy_image(
                     media.absolute_poster(getattr(found, "poster_url", ""), url)
                 ),
@@ -310,6 +333,23 @@ def _single_page_seasons(provider, url):
         except Exception as exc:
             logger.warning("MegaKino series detection failed: %s", exc)
 
+    if provider.name == "FilmPalast":
+        episode = provider.episode_cls(url=url)
+        if episode.is_series:
+            # Every episode page links all others, the first one stands for its season.
+            found = {}
+            for entry in episode.series_episodes:
+                found.setdefault(entry["season"], []).append(entry["url"])
+            return [
+                {
+                    "url": urls[0],
+                    "season_number": number,
+                    "episode_count": len(urls),
+                    "are_movies": False,
+                }
+                for number, urls in found.items()
+            ]
+
     return [{"url": url, "season_number": 1, "episode_count": 1, "are_movies": True}]
 
 
@@ -353,6 +393,20 @@ def _single_page_episodes(provider, url):
                 "available_languages": ["German Dub"] if entry["providers"] else [],
             }
             for entry in episode.series_episodes
+        ]
+
+    if provider.name == "FilmPalast" and episode.is_series:
+        return [
+            {
+                "url": entry["url"],
+                "episode_number": entry["number"],
+                "title_de": "",
+                "title_en": f"Episode {entry['number']}",
+                "downloaded": False,
+                "available_languages": ["German Dub"],
+            }
+            for entry in episode.series_episodes
+            if entry["season"] == episode.season_number
         ]
 
     try:
