@@ -295,7 +295,8 @@ def seasons():
 
 def _single_page_seasons(provider, url):
     """MegaKino serials list every episode on one page, surface them as one season."""
-    if provider.name == "MegaKino" and "/serials/" in url.lower():
+    # Serials also sit under genre paths (/drama/...), so only the page can tell.
+    if provider.name == "MegaKino":
         try:
             episode = provider.episode_cls(url=url)
             if episode.is_series:
