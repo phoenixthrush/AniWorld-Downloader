@@ -303,7 +303,7 @@ def _single_page_seasons(provider, url):
                 return [
                     {
                         "url": url,
-                        "season_number": 1,
+                        "season_number": episode.season_number,
                         "episode_count": len(episode.series_episodes),
                         "are_movies": False,
                     }
