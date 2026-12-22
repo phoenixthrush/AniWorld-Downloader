@@ -25,6 +25,10 @@ def _site_config(client):
         ("aniworld", ["German Dub", "English Sub", "German Sub", "English Dub"]),
         ("sto", ["German Dub", "English Dub"]),
         ("megakino", ["German Dub"]),
+        (
+            "burningseries",
+            ["German Dub", "German Sub", "English Dub", "English Sub"],
+        ),
     ],
 )
 def test_home_renders_site_languages(client, site, languages):
