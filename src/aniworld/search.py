@@ -1295,9 +1295,10 @@ def _parse_kinox_cards(page, base):
     seen = set()
     for block in page.split('class="Opt leftOpt Headlne"')[1:]:
         href = re.search(r'href="([^"]+)"', block, re.IGNORECASE)
-        title_m = re.search(r'title="([^"]+)"', block, re.IGNORECASE) or re.search(
+        # The title attribute is not escaped, so a quote in the name cuts it off.
+        title_m = re.search(
             r"<h1>(.*?)</h1>", block, re.DOTALL | re.IGNORECASE
-        )
+        ) or re.search(r'title="([^"]+)"', block, re.IGNORECASE)
         if not (href and title_m):
             continue
         movie_url = href.group(1).strip()

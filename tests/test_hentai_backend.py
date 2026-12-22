@@ -125,6 +125,45 @@ def test_metadata_selects_matching_episode_from_split_flight(monkeypatch, cls, u
     assert "quote" in episode.description
 
 
+@pytest.mark.parametrize(
+    "cls,language,key,label",
+    [
+        (AnimeIDHentaiEpisode, "Raw", (Audio.JAPANESE, Subtitles.NONE), "Japanese"),
+        (
+            AnimeIDHentaiEpisode,
+            "Sub",
+            (Audio.JAPANESE, Subtitles.ENGLISH),
+            "English Sub",
+        ),
+        # hentai.tv keeps its fixed English-subtitled stream
+        (HentaiTVEpisode, "Raw", (Audio.JAPANESE, Subtitles.ENGLISH), "English Sub"),
+    ],
+)
+def test_raw_episodes_are_japanese_without_subtitles(
+    monkeypatch, cls, language, key, label
+):
+    url = "https://animeidhentai.com/ochiru-part-tsuma-toshishita-episode-1"
+    if cls is HentaiTVEpisode:
+        url = "https://hentai.tv/hentai/ochiru-part-tsuma-toshishita-episode-1"
+    video = {
+        "slug": "ochiru-part-tsuma-toshishita-episode-1",
+        "title": "Ochiru Part Tsuma: Toshishita ...",
+        "ep": 1,
+        "language": language,
+        "embedUrl": "https://nhplayer.com/v/8TkYA31K7XmuQFl/",
+    }
+    monkeypatch.setattr(
+        episode_module, "get_response", lambda *a, **k: response(flight(video))
+    )
+    episode = cls(url)
+    assert dict(episode.provider_data._data) == {key: {episode.provider_name: url}}
+    assert episode.selected_language == label
+    assert episode.provider_link() == url
+    assert episode.provider_link(key) == url
+    other = "English Sub" if label == "Japanese" else "Japanese"
+    assert episode.provider_link(other) is None
+
+
 def test_json_ld_graph_and_array_are_supported(monkeypatch):
     video = {
         "@type": "VideoObject",

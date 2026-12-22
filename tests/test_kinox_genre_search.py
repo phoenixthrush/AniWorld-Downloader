@@ -111,3 +111,38 @@ def test_genres_come_from_the_genre_menu(monkeypatch):
         {"name": "Adult", "slug": "Adult"},
     ]
     assert calls == ["https://kinox.example/"]
+
+
+def test_search_keeps_quotes_in_titles(monkeypatch):
+    page = (
+        '<div class="Opt leftOpt Headlne"><h1>Navigation</h1></div>'
+        '<div class="Opt leftOpt Headlne"><a title="El Camino: Ein "Breaking Bad" Film"'
+        ' href="/Stream/El_Camino_Ein_Breaking_Bad_Film.html">'
+        '<h1>El Camino: Ein "Breaking Bad" Film</h1></a></div>'
+    )
+    monkeypatch.setattr(series, "KINOX_DOMAIN", "kinox.to")
+    monkeypatch.setattr(
+        search.GLOBAL_SESSION,
+        "get",
+        lambda *a, **k: SimpleNamespace(text=page, raise_for_status=lambda: None),
+    )
+    results = search.query_kinox("El Camino")
+    assert [r["title"] for r in results] == ['El Camino: Ein "Breaking Bad" Film']
+
+
+def test_page_reads_every_genre_and_the_language_flag():
+    entry = series.KinoxSeries(
+        "https://kinox.to/Stream/Johnny_English-Man_lebt_nur_dreimal.html"
+    )
+    entry._KinoxSeries__html = (
+        '<meta property="og:title" content="Johnny English - Man lebt nur dreimal'
+        ' (2018) Stream   online anschauen und downloaden auf Kinox - KinoS.TO">'
+        '<div class="Opt rightOpt Flag"><img width="16" height="11" alt="language"'
+        ' src="/gr/sys/lng/1.png"></div>'
+        '<li class="DetailDat" title="Genre"><span class="Genre"></span>Action</li>'
+        '<tr>\t<td class="Label" nowrap>Genre:</td>\t<td class="Value">'
+        '<a href="/Genre/Action">Action</a> <a href="/Genre/Adventure">Adventure</a>'
+        ' <a href="/Genre/Comedy">Komödie</a> </td></tr>'
+    )
+    assert entry.genres == ["Action", "Adventure", "Komödie"]
+    assert entry.language_labels == ["German Dub"]
