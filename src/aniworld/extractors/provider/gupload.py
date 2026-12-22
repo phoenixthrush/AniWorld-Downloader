@@ -13,7 +13,10 @@ _CONFIG = re.compile(r"var\s+_cfg\s*=\s*_dp\('(?P<config>[^']+)'\)")
 
 def get_direct_link_from_gupload(embed_url):
     parsed = urlparse(embed_url or "")
-    if parsed.scheme != "https" or parsed.hostname != "gupload.xyz":
+    if parsed.scheme != "https" or parsed.hostname not in {
+        "gupload.xyz",
+        "gupload.site",
+    }:
         raise ValueError("Invalid Gupload embed URL")
 
     response = requests.get(embed_url, impersonate="chrome124", timeout=20)

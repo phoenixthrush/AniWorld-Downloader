@@ -14,6 +14,7 @@ from ...extractors import provider_functions
 _ALIASES = (
     ("voe", "VOE"),
     ("gupload.xyz", "Gupload"),
+    ("gupload.site", "Gupload"),
     ("dood", "Doodstream"),
     ("vidmoly", "Vidmoly"),
     ("vidoza", "Vidoza"),
