@@ -1078,7 +1078,35 @@ def _parse_filmpalast_cards(page, base):
                 "poster_url": poster,
             }
         )
-    return results
+    return _merge_filmpalast_languages(results)
+
+
+def _merge_filmpalast_languages(results):
+    """Drop a film's "*ENGLISH*" card when its normal card is listed as well.
+
+    The remaining card offers both languages, see FilmPalastEpisode.counterpart.
+    """
+    from .models.filmpalast_to.episode import (
+        ENGLISH_SLUG_SUFFIX,
+        YEAR_SLUG_SUFFIX,
+        FilmPalastEpisode,
+    )
+
+    urls = {result["url"] for result in results}
+    merged = []
+    for result in results:
+        normal = ENGLISH_SLUG_SUFFIX.sub("", result["url"])
+        related = re.compile(f"{re.escape(normal)}(?:{YEAR_SLUG_SUFFIX})?")
+        if normal != result["url"] and any(map(related.fullmatch, urls)):
+            try:
+                page = FilmPalastEpisode(result["url"]).counterpart
+            except Exception as exc:
+                logger.debug(f"filmpalast language lookup failed: {exc}")
+                page = None
+            if page and page.url in urls:
+                continue
+        merged.append(result)
+    return merged
 
 
 def query_filmpalast(keyword="", *, genre=None, limit=None):
