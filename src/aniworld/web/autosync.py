@@ -24,9 +24,9 @@ from datetime import UTC, datetime, timedelta
 from ..config import LANG_CODE_MAP, LANG_KEY_MAP, LANG_LABELS, STO_HOST_RE, is_sto_host
 from ..logger import get_logger
 from ..models.common.numbering import (
+    _read_sources,
     downloaded_episode_owners,
     episode_is_downloaded,
-    episode_url_from_file,
 )
 from ..providers import normalize_url, resolve_provider
 from ..search import fetch_new_episodes, fetch_new_sto_episodes
@@ -139,16 +139,30 @@ def languages_from_probe(episode_path):
     return found
 
 
-def _first_video_file(folder):
+def _video_files(folder):
     from .library import VIDEO_EXTENSIONS
 
     try:
         for file in sorted(folder.rglob("*")):
             if file.is_file() and file.suffix.lower() in VIDEO_EXTENSIONS:
-                return file
+                yield file
     except OSError:
         pass
-    return None
+
+
+def _source_urls(folder):
+    """Source URL of every tagged file. The tags are cached, so only files that
+    are new or changed since the last run get probed."""
+    sources = _read_sources(_video_files(folder)).values()
+    return [url for url in sources if isinstance(url, str)]
+
+
+def _from_sto(source_urls):
+    """Whether a folder belongs to s.to rather than aniworld, going by most of its
+    tagged files. None if there are none or both sites have equally many."""
+    sto = sum(is_sto_host(url) for url in source_urls)
+    other = len(source_urls) - sto
+    return None if sto == other else sto > other
 
 
 def detect_languages(folder, lang_folder=None):
@@ -162,7 +176,7 @@ def detect_languages(folder, lang_folder=None):
             if name == lang_folder:
                 return {label}
 
-    sample = _first_video_file(folder)
+    sample = next(_video_files(folder), None)
     return languages_from_probe(sample) if sample else set()
 
 
@@ -313,10 +327,18 @@ def find_candidates(failed_feeds=None):
             )
 
     # An anime and a show of the same name both match one folder. Queueing
-    # either could fill it with the wrong series, so neither is.
+    # either could fill it with the wrong series, so neither is, unless the
+    # files tell which site the folder belongs to.
     series_per_folder = {}
     for found in candidates:
         series_per_folder.setdefault(found["folder"], set()).add(found["series_url"])
+    for folder, series_urls in series_per_folder.items():
+        from_sto = _from_sto(_source_urls(folder)) if len(series_urls) > 1 else None
+        if from_sto is not None:
+            # _handle() skips the series from the other site
+            series_per_folder[folder] = {
+                url for url in series_urls if is_sto_host(url) == from_sto
+            }
     for found in candidates:
         if len(series_per_folder[found["folder"]]) > 1:
             found["skip_reason"] = (
@@ -412,13 +434,14 @@ def _handle(candidate, provider_name):
         return {**report, "status": "skipped", "reason": candidate["skip_reason"]}
 
     # Files tagged with their source URL tell an aniworld copy from an s.to one
-    sample = _first_video_file(candidate["folder"])
-    source = episode_url_from_file(sample) if sample else None
-    if source and is_sto_host(source) != is_sto_host(series_url):
+    sources = _source_urls(candidate["folder"])
+    from_sto = _from_sto(sources)
+    if from_sto is not None and from_sto != is_sto_host(series_url):
+        site = "S.to" if from_sto else "aniworld.to"
         return {
             **report,
             "status": "skipped",
-            "reason": f"The files in this folder came from another site ({source}).",
+            "reason": f"The files in this folder came from another site ({site}).",
         }
 
     have_languages = detect_languages(candidate["folder"], candidate["lang_folder"])
@@ -472,6 +495,12 @@ def _handle(candidate, provider_name):
             for url in missing
             if url not in feed_episodes or language in feed_episodes[url]
         ]
+
+    # Episodes this folder already has from the other site are not missing
+    held = {
+        _numbers(url) for url in sources if is_sto_host(url) != is_sto_host(series_url)
+    } - {None}
+    missing = [url for url in missing if _numbers(url) not in held]
 
     if ambiguous:
         report["reason"] = (

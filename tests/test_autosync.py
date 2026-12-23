@@ -1188,17 +1188,89 @@ def test_a_folder_matching_two_series_is_left_alone(feed, sto_feed, downloads):
     assert db.get_queue() == []
 
 
-def test_a_folder_downloaded_from_aniworld_is_not_synced_from_sto(
-    monkeypatch, downloads
-):
+@pytest.fixture
+def tagged_folder(monkeypatch, downloads):
+    """A German Dub Naruto folder with one file per given source URL or None."""
+    from aniworld.models.common import numbering
+
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    monkeypatch.setattr(
+        autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
+    )
     folder = downloads / "german-dub" / "Naruto"
     folder.mkdir(parents=True)
-    (folder / "Naruto S01E01.mkv").write_bytes(b"x")
+
+    def use(*urls):
+        tags = {}
+        for number, url in enumerate(urls, 1):
+            file = folder / f"Naruto S01E{number:02d}.mkv"
+            file.write_bytes(b"x")
+            tags[file] = url
+        monkeypatch.setattr(numbering, "_episode_source", tags.get)
+        return folder
+
+    return use
+
+
+@pytest.mark.parametrize(
+    "source,winner",
+    [
+        (f"{EP}1", "https://aniworld.to/anime/stream/naruto"),
+        (f"{STO}naruto/staffel-1/episode-1", f"{STO}naruto"),
+    ],
+)
+def test_the_files_decide_which_of_two_series_a_folder_is(
+    feed, sto_feed, tagged_folder, monkeypatch, source, winner
+):
+    """Most anime are on both sites, so a collision alone must not stop the sync."""
+    tagged_folder(None, source)
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    monkeypatch.setattr(
+        autosync, "_missing_episodes", lambda series, have, **kwargs: [f"{EP}5"]
+    )
+
+    rows = {row["status"]: row for row in autosync.run_cycle()["results"]}
+    assert rows["queued"]["series_url"] == winner
+    assert "came from another site" in rows["skipped"]["reason"]
+    assert len(db.get_queue()) == 1
+
+
+def test_a_folder_with_as_many_files_from_both_sites_is_left_alone(
+    feed, sto_feed, tagged_folder
+):
+    tagged_folder(f"{EP}1", f"{STO}naruto/staffel-1/episode-2")
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    rows = autosync.run_cycle()["results"]
+    assert ["matches more than one series" in row["reason"] for row in rows] == [
+        True,
+        True,
+    ]
+
+
+def test_episodes_held_from_the_other_site_are_not_queued_again(
+    tagged_folder, monkeypatch
+):
+    """Most files are from aniworld, so it stays in charge of a mixed folder."""
+    folder = tagged_folder(f"{EP}1", f"{STO}naruto/staffel-1/episode-2", f"{EP}3")
+    film = "https://aniworld.to/anime/stream/naruto/filme/film-1"
     monkeypatch.setattr(
         autosync,
-        "episode_url_from_file",
-        lambda path: "https://aniworld.to/anime/stream/naruto/staffel-1/episode-1",
+        "_missing_episodes",
+        lambda series, have, **kwargs: [f"{EP}2", f"{EP}4", film],
     )
+    row = autosync._handle(
+        candidate(folder, {"German Dub"}, lang_folder="german-dub"), "VOE"
+    )
+    assert json.loads(db.get_queue_item(row["queue_id"])["episodes"]) == [
+        f"{EP}4",
+        film,
+    ]
+
+
+def test_a_folder_downloaded_from_aniworld_is_not_synced_from_sto(tagged_folder):
+    folder = tagged_folder(None, f"{EP}2")
     row = autosync._handle(
         {
             **candidate(folder, {"German Dub"}, lang_folder="german-dub"),

@@ -225,7 +225,7 @@
         "Reiht nur die gerade erschienenen Episoden ein, statt alle fehlenden Folgen der Serie nachzuladen. Nutze das, wenn du absichtlich Lücken hast.",
       "settings.autosync_sto": "Auto-Sync: auch S.to prüfen",
       "settings.autosync_sto_hint":
-        "Prüft auch die neuesten Episoden auf S.to / SerienStream, Serien wie Filme. Ein Ordner, dessen Name zu einem Titel auf beiden Seiten passt, bleibt unangetastet.",
+        "Prüft auch die neuesten Episoden auf S.to / SerienStream, Serien wie Filme. Ein Ordner, dessen Name zu einem Titel auf beiden Seiten passt, bleibt unangetastet, außer seine Dateien verraten, von welcher Seite sie stammen.",
       "settings.autosync_schedule": "Auto-Sync-Zeitplan",
       "settings.autosync_mode": "Wann er läuft",
       "settings.autosync_mode_interval": "In festen Abständen",
