@@ -19,6 +19,7 @@ _ALIASES = (
     ("vidmoly", "Vidmoly"),
     ("vidoza", "Vidoza"),
     ("vidara", "Vidara"),
+    ("odysseusa.cc", "Vidara"),
     ("vixeo", "Vixeo"),
     ("vixstream.app", "Vixeo"),
     ("filemoon", "Filemoon"),

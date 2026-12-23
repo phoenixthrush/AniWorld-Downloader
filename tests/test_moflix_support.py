@@ -137,6 +137,7 @@ def test_mirror_names_are_not_mistaken_for_other_hosters():
     assert host_to_provider("gupload.site") == "Gupload"
     assert host_to_provider("moflix-stream.click") == "MoflixClick"
     assert host_to_provider("vidara.to") == "Vidara"
+    assert host_to_provider("odysseusa.cc") == "Vidara"
     assert host_to_provider("moflix.upns.xyz") is None
     assert host_to_provider("unsupported.example") is None
     assert host_to_provider("unsupported.example", require_extractor=False) is None
