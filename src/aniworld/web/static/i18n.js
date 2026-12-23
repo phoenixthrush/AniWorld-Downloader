@@ -223,12 +223,12 @@
       "settings.autosync_new_only": "Auto-Sync: nur die neuen Episoden",
       "settings.autosync_new_only_hint":
         "Reiht nur die gerade erschienenen Episoden ein, statt alle fehlenden Folgen der Serie nachzuladen. Nutze das, wenn du absichtlich Lücken hast.",
-      "settings.autosync_sto": "Auto-Sync: auch S.to prüfen",
-      "settings.autosync_sto_hint":
-        "Prüft auch die neuesten Episoden auf S.to / SerienStream, Serien wie Filme. Ein Ordner, dessen Name zu einem Titel auf beiden Seiten passt, bleibt unangetastet.",
       "settings.autosync_whitelist_only": "Auto-Sync: nur Titel von der Whitelist",
       "settings.autosync_whitelist_only_hint":
         "Ignoriert Titel in deiner Bibliothek, die nicht auf der Whitelist im Auto-Sync-Tab stehen. Titel auf der Whitelist werden in jedem Fall synchronisiert.",
+      "settings.autosync_sto": "Auto-Sync: auch S.to prüfen",
+      "settings.autosync_sto_hint":
+        "Prüft auch die neuesten Episoden auf S.to / SerienStream, Serien wie Filme. Ein Ordner, dessen Name zu einem Titel auf beiden Seiten passt, bleibt unangetastet, außer seine Dateien verraten, von welcher Seite sie stammen.",
       "settings.autosync_schedule": "Auto-Sync-Zeitplan",
       "settings.autosync_mode": "Wann er läuft",
       "settings.autosync_mode_interval": "In festen Abständen",
@@ -268,7 +268,7 @@
       "autosync.next_run": "Nächster Lauf",
       "autosync.last_result": "Letztes Ergebnis",
       "autosync.whitelist_title": "Whitelist",
-      "autosync.whitelist_hint": "Titel auf der Whitelist werden synchronisiert, sobald die Liste der neuesten Episoden sie ankündigt, auch wenn sie noch nicht in deiner Bibliothek sind. Dann werden die angekündigten Episoden in der hier gewählten Sprache in den Standard-Downloadordner geladen. Liegt der Titel schon auf der Festplatte, bestimmen deine vorhandenen Dateien die Sprache. S.to-Titel brauchen zusätzlich \"Auto-Sync: auch S.to prüfen\" in den Einstellungen. Ausgeschlossene Titel werden weiterhin übersprungen.",
+      "autosync.whitelist_hint": "Titel auf der Whitelist werden synchronisiert, sobald die Liste der neuesten Episoden sie ankündigt, auch wenn sie noch nicht in deiner Bibliothek sind. Dann werden die angekündigten Episoden in der hier gewählten Sprache in den Standard-Downloadordner geladen. Sobald es einen Ordner für den Titel gibt, laden die folgenden Läufe auch alle fehlenden älteren Episoden nach, außer \"Auto-Sync: nur die neuen Episoden\" ist in den Einstellungen aktiviert. Liegt der Titel schon auf der Festplatte, bestimmen deine vorhandenen Dateien die Sprache. S.to-Titel brauchen zusätzlich \"Auto-Sync: auch S.to prüfen\" in den Einstellungen. Ausgeschlossene Titel werden weiterhin übersprungen.",
       "autosync.whitelist_search_placeholder": "Titel zum Folgen suchen...",
       "autosync.language_column": "Sprache",
       "autosync.whitelist_add": "Hinzufügen",

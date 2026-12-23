@@ -622,6 +622,30 @@ def is_copy_queued_or_running(series_url, language, custom_path_id=None):
         return row["n"] > 0
 
 
+def completed_episode_urls(language):
+    """Episodes finished downloads fetched in this language, until those are cleared.
+
+    An item with some failed episodes still counts as completed, so the ones in
+    its errors are left out.
+    """
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT episodes, errors FROM download_queue "
+            "WHERE language = ? AND status = 'completed'",
+            (language,),
+        ).fetchall()
+    found = set()
+    for row in rows:
+        failed = {error["url"] for error in json.loads(row["errors"])}
+        # MangaFire queues dicts, every other site plain URLs
+        found.update(
+            entry
+            for entry in json.loads(row["episodes"])
+            if isinstance(entry, str) and entry not in failed
+        )
+    return found
+
+
 def get_queue_item(queue_id):
     with session() as conn:
         return _row(conn, "SELECT * FROM download_queue WHERE id = ?", (queue_id,))

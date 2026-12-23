@@ -1192,17 +1192,89 @@ def test_a_folder_matching_two_series_is_left_alone(feed, sto_feed, downloads):
     assert db.get_queue() == []
 
 
-def test_a_folder_downloaded_from_aniworld_is_not_synced_from_sto(
-    monkeypatch, downloads
-):
+@pytest.fixture
+def tagged_folder(monkeypatch, downloads):
+    """A German Dub Naruto folder with one file per given source URL or None."""
+    from aniworld.models.common import numbering
+
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    monkeypatch.setattr(
+        autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
+    )
     folder = downloads / "german-dub" / "Naruto"
     folder.mkdir(parents=True)
-    (folder / "Naruto S01E01.mkv").write_bytes(b"x")
+
+    def use(*urls):
+        tags = {}
+        for number, url in enumerate(urls, 1):
+            file = folder / f"Naruto S01E{number:02d}.mkv"
+            file.write_bytes(b"x")
+            tags[file] = url
+        monkeypatch.setattr(numbering, "_episode_source", tags.get)
+        return folder
+
+    return use
+
+
+@pytest.mark.parametrize(
+    "source,winner",
+    [
+        (f"{EP}1", "https://aniworld.to/anime/stream/naruto"),
+        (f"{STO}naruto/staffel-1/episode-1", f"{STO}naruto"),
+    ],
+)
+def test_the_files_decide_which_of_two_series_a_folder_is(
+    feed, sto_feed, tagged_folder, monkeypatch, source, winner
+):
+    """Most anime are on both sites, so a collision alone must not stop the sync."""
+    tagged_folder(None, source)
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    monkeypatch.setattr(
+        autosync, "_missing_episodes", lambda series, have, **kwargs: [f"{EP}5"]
+    )
+
+    rows = {row["status"]: row for row in autosync.run_cycle()["results"]}
+    assert rows["queued"]["series_url"] == winner
+    assert "came from another site" in rows["skipped"]["reason"]
+    assert len(db.get_queue()) == 1
+
+
+def test_a_folder_with_as_many_files_from_both_sites_is_left_alone(
+    feed, sto_feed, tagged_folder
+):
+    tagged_folder(f"{EP}1", f"{STO}naruto/staffel-1/episode-2")
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    rows = autosync.run_cycle()["results"]
+    assert ["matches more than one series" in row["reason"] for row in rows] == [
+        True,
+        True,
+    ]
+
+
+def test_episodes_held_from_the_other_site_are_not_queued_again(
+    tagged_folder, monkeypatch
+):
+    """Most files are from aniworld, so it stays in charge of a mixed folder."""
+    folder = tagged_folder(f"{EP}1", f"{STO}naruto/staffel-1/episode-2", f"{EP}3")
+    film = "https://aniworld.to/anime/stream/naruto/filme/film-1"
     monkeypatch.setattr(
         autosync,
-        "episode_url_from_file",
-        lambda path: "https://aniworld.to/anime/stream/naruto/staffel-1/episode-1",
+        "_missing_episodes",
+        lambda series, have, **kwargs: [f"{EP}2", f"{EP}4", film],
     )
+    row = autosync._handle(
+        candidate(folder, {"German Dub"}, lang_folder="german-dub"), "VOE"
+    )
+    assert json.loads(db.get_queue_item(row["queue_id"])["episodes"]) == [
+        f"{EP}4",
+        film,
+    ]
+
+
+def test_a_folder_downloaded_from_aniworld_is_not_synced_from_sto(tagged_folder):
+    folder = tagged_folder(None, f"{EP}2")
     row = autosync._handle(
         {
             **candidate(folder, {"German Dub"}, lang_folder="german-dub"),
@@ -1380,6 +1452,93 @@ def test_a_folderless_candidate_never_collides(feed, sto_feed, downloads):
     candidates = autosync.find_candidates()
     assert len(candidates) == 2
     assert all("skip_reason" not in c for c in candidates)
+
+
+@pytest.mark.parametrize("followed", [NARUTO, f"{STO}naruto"])
+def test_the_followed_one_of_two_series_gets_an_untagged_folder(
+    feed, sto_feed, tagged_folder, monkeypatch, followed
+):
+    tagged_folder(None)
+    db.add_autosync_whitelist(followed, "Naruto", "German Dub")
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    monkeypatch.setattr(
+        autosync, "_missing_episodes", lambda series, have, **kwargs: [f"{EP}5"]
+    )
+    rows = {row["status"]: row for row in autosync.run_cycle()["results"]}
+    assert rows["queued"]["series_url"] == followed
+    assert "matches more than one series" in rows["skipped"]["reason"]
+
+
+def test_following_both_series_of_a_folder_settles_nothing(
+    feed, sto_feed, tagged_folder
+):
+    tagged_folder(None)
+    db.add_autosync_whitelist(NARUTO, "Naruto", "German Dub")
+    db.add_autosync_whitelist(f"{STO}naruto", "Naruto", "German Dub")
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    assert all("skip_reason" in found for found in autosync.find_candidates())
+
+
+def test_the_files_beat_the_whitelist(feed, sto_feed, tagged_folder, monkeypatch):
+    """Following the s.to series must not mix it into an aniworld folder."""
+    tagged_folder(f"{EP}1")
+    db.add_autosync_whitelist(f"{STO}naruto", "Naruto", "German Dub")
+    feed([entry("Naruto", "naruto")])
+    sto_feed([sto_entry("Naruto", "naruto")])
+    monkeypatch.setattr(
+        autosync, "_missing_episodes", lambda series, have, **kwargs: [f"{EP}5"]
+    )
+    rows = {row["status"]: row for row in autosync.run_cycle()["results"]}
+    assert rows["queued"]["series_url"] == NARUTO
+    assert "came from another site (aniworld.to)" in rows["skipped"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "status,errors,language,queued",
+    [
+        ("completed", [], "German Dub", [6]),
+        ("completed", [{"url": f"{EP}5", "error": "x"}], "German Dub", [5, 6]),
+        ("failed", [{"url": f"{EP}5", "error": "x"}], "German Dub", [5, 6]),
+        ("cancelled", [], "German Dub", [5, 6]),
+        ("completed", [], "English Dub", [5, 6]),
+    ],
+)
+def test_a_folderless_title_is_not_downloaded_again(
+    feed, downloads, monkeypatch, queue_item, status, errors, language, queued
+):
+    """A flat naming template never creates a folder that could be matched."""
+    done = queue_item(series_url=NARUTO, episodes=[f"{EP}5"], language=language)
+    db.update_queue_errors(done, errors)
+    db.set_queue_status(done, status)
+    db.add_autosync_whitelist(NARUTO, "Naruto", "German Dub")
+    feed([entry("Naruto", "naruto", episode=5), entry("Naruto", "naruto", episode=6)])
+    monkeypatch.setattr(
+        autosync, "_announced_episodes", lambda urls, have, **kwargs: urls
+    )
+    monkeypatch.setattr(
+        autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
+    )
+    row = autosync.run_cycle()["results"][0]
+    assert json.loads(db.get_queue_item(row["queue_id"])["episodes"]) == [
+        f"{EP}{number}" for number in queued
+    ]
+
+
+def test_a_folderless_sto_title_is_recognised_on_any_mirror(
+    feed, sto_feed, downloads, queue_item
+):
+    done = queue_item(
+        series_url="https://s.to/serie/breaking-bad",
+        episodes=["https://s.to/serie/breaking-bad/staffel-1/episode-5"],
+        language="German Dub",
+    )
+    db.set_queue_status(done, "completed")
+    db.add_autosync_whitelist(f"{STO}breaking-bad", "Breaking Bad", "German Dub")
+    feed([])
+    sto_feed([sto_entry("Breaking Bad", "breaking-bad")])
+    assert autosync.run_cycle()["results"][0]["status"] == "up-to-date"
 
 
 @pytest.mark.parametrize(
