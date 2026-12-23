@@ -29,7 +29,7 @@ from ..common.extraction import (
     resolve_stream_url,
 )
 from ..common.http import get_html, get_session
-from ..common.naming import format_path, title_folder
+from ..common.naming import format_path, movie_path, reuse_existing, title_folder
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 
@@ -392,21 +392,29 @@ class KinoxEpisode(_KinoxLanguageMixin):
     @property
     def _episode_path(self):
         if self.__episode_path is None:
+            title = self.series.title_cleaned
             values = {
-                "title": self.series.title_cleaned,
+                "title": title,
                 "year": getattr(self.series, "release_year", ""),
                 "imdbid": "",
                 "language": self.selected_language,
                 "resolution": getattr(self, "_resolution", "unknown"),
             }
-            if not self.is_movie:
-                values["season"] = f"{self.season_number:02d}"
-                values["episode"] = f"{self.episode_number:03d}"
-            self.__episode_path = format_path(
+            if self.is_movie:
+                self.__episode_path = movie_path(
+                    self.selected_path,
+                    {**values, "title": title or "Movie"},
+                    folders=movie_folder_enabled(),
+                )
+                return self.__episode_path
+            season = f"{self.season_number:02d}"
+            values["season"] = season
+            values["episode"] = f"{self.episode_number:03d}"
+            path = format_path(self.selected_path, "series", values)
+            self.__episode_path = reuse_existing(
                 self.selected_path,
-                self.naming_kind,
-                values,
-                folders=not self.is_movie or movie_folder_enabled(),
+                path,
+                f"{title}/Season {season}/{title} S{season}E{self.episode_number:02d}{path.suffix}",
             )
         return self.__episode_path
 

@@ -292,6 +292,64 @@ def test_kinox_paths_follow_naming_templates(
     assert episode._base_folder == home / "M" / (parts[0] if len(parts) > 1 else "")
 
 
+@pytest.mark.parametrize("separated", ["0", "1"])
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize(
+    "cls,url",
+    [
+        (KinoxEpisode, "https://kinox.to/Stream/Ex.html?s=1&e={}"),
+        (BurningSeriesEpisode, "https://bs.to/serie/ex/1/{}-ex/de"),
+    ],
+)
+def test_title_only_downloads_of_older_versions_are_reused(
+    home, monkeypatch, cls, url, custom, separated
+):
+    from aniworld.web import db, media, paths
+
+    series = SimpleNamespace(title_cleaned="Ex", release_year="2019")
+    monkeypatch.setattr(cls, "series", property(lambda self: series), raising=False)
+    monkeypatch.setattr("ffmpeg.probe", lambda _: {"streams": []})
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", separated)
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(home / "Default"))
+    path_id = db.add_custom_path("Extra", str(home / "Extra")) if custom else None
+    target = paths.target_path("German Dub", path_id) or str(home / "Default")
+
+    old = Path(target) / "Ex" / "Season 01" / "Ex S01E03.mkv"
+    old.parent.mkdir(parents=True)
+    old.touch()
+    episode = cls(url.format(3), selected_path=target)
+    assert episode._episode_path == old
+    assert episode._base_folder == Path(target) / "Ex"
+    assert episode.is_downloaded["exists"] is True
+    assert media.downloaded_episodes(series) == {(1, 3)}
+
+    following = cls(url.format(4), selected_path=target)
+    new = Path(target) / "Ex (2019)" / "Season 01" / "Ex S01E004.mkv"
+    assert following._episode_path == new
+
+
+@pytest.mark.parametrize("folder", ["0", "1"])
+@pytest.mark.parametrize("name", ["Saiki K.", "Foo  Bar"])
+@pytest.mark.parametrize(
+    "cls,url",
+    [MODELS[8], MODELS[10], MODELS[11]],
+    ids=["Kinox", "FilmPalast", "Filmo"],
+)
+def test_movies_named_by_older_versions_are_reused(
+    home, monkeypatch, cls, url, name, folder
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", folder)
+    series = SimpleNamespace(title_cleaned=name, release_year="")
+    monkeypatch.setattr(cls, "series", property(lambda self: series), raising=False)
+    monkeypatch.setattr(cls, "title_cleaned", name, raising=False)
+    monkeypatch.setattr(cls, "release_year", None, raising=False)
+    root = home / "M"
+    old = (root / name if folder == "1" else root) / f"{name}.mkv"
+    old.parent.mkdir(parents=True)
+    old.touch()
+    assert cls(url, selected_path=root)._episode_path == old
+
+
 def test_relative_cli_output_stays_beneath_working_directory(model, home, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["aniworld", "--output", "./downloads"])
     arguments.parse_args()

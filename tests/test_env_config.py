@@ -192,6 +192,46 @@ def test_a_process_naming_template_beats_the_env_defaults(tmp_path, monkeypatch,
     )
 
 
+@pytest.mark.parametrize("edited", ["series", "movie"])
+def test_a_leftover_process_template_does_not_override_edited_keys(
+    tmp_path, monkeypatch, edited
+):
+    example = tmp_path / "example"
+    defaults = {
+        "series": "{title}/S{season}E{episode}.mkv",
+        "movie": "{title} ({year})/{title} ({year}).mkv",
+    }
+    values = {**defaults, edited: "Mine/{title}.mkv"}
+    keys = {kind: f"ANIWORLD_{kind.upper()}_NAMING_TEMPLATE" for kind in values}
+    example.write_text("".join(f'{keys[k]}="{v}"\n' for k, v in defaults.items()))
+    env = tmp_path / ".env"
+    env.write_text("".join(f"{keys[k]}='{v}'\n" for k, v in values.items()))
+    for key in keys.values():
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "Old/{title}.mp4")
+    merge_env(example, env)
+    expected = {
+        "series": "Old/{title}.mp4",
+        "movie": "{title} ({year})/{title} ({year}).mp4",
+        edited: "Mine/{title}.mkv",
+    }
+    assert {kind: os.environ[key] for kind, key in keys.items()} == expected
+
+
+def test_the_process_template_keeps_beating_an_old_env_file(tmp_path, monkeypatch):
+    """The first start and every later one have to agree."""
+    key = "ANIWORLD_SERIES_NAMING_TEMPLATE"
+    example = tmp_path / "example"
+    example.write_text(f'{key}="{{title}}/{{episode}}.mkv"\n')
+    env = tmp_path / ".env"
+    env.write_text("ANIWORLD_NAMING_TEMPLATE=File/{title}.mkv\n")
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "Docker/{title}.mkv")
+    for _ in range(2):
+        monkeypatch.delenv(key, raising=False)
+        merge_env(example, env)
+        assert os.environ[key] == "Docker/{title}.mkv"
+
+
 @pytest.mark.parametrize("rewrite", ["startup", "settings"])
 def test_rewriting_a_legacy_locale_env_preserves_the_values(
     tmp_path, monkeypatch, rewrite

@@ -705,6 +705,19 @@ def test_a_placeholder_no_download_can_fill_is_reported(monkeypatch, tmp_path):
     assert "episode" not in preview
 
 
+@pytest.mark.parametrize(
+    "kind,template,required",
+    [("movie", "movie.mkv", "{title}"), ("manga", "{title}/{type}", "{number}")],
+)
+def test_a_template_that_mixes_up_downloads_is_reported(
+    monkeypatch, tmp_path, kind, template, required
+):
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
+    monkeypatch.setenv(f"ANIWORLD_{kind.upper()}_NAMING_TEMPLATE", template)
+    error = settings_store.preview_paths()["error"]
+    assert f"must contain {required}" in error
+
+
 def test_the_preview_takes_a_path_that_is_only_being_typed(tmp_path):
     typed = str(tmp_path / "somewhere-else")
     assert settings_store.preview_paths(typed)["episode"].startswith(typed)

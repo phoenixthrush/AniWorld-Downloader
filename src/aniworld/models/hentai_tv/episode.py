@@ -20,7 +20,7 @@ from ..common.common import (
 )
 from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
-from ..common.naming import format_path, title_folder
+from ..common.naming import series_path, title_folder
 from ..common.paths import resolve_download_path
 from .http import get_response
 from .page import page_objects
@@ -298,11 +298,10 @@ class HentaiTVEpisode:
 
     @property
     def _episode_path(self):
-        return format_path(
+        return series_path(
             self.selected_path,
-            "series",
             {
-                "title": self.series_title,
+                "title": clean_title(self.series_title),
                 "year": self.release_year,
                 "imdbid": "",
                 "season": f"{self.season_number:02d}",

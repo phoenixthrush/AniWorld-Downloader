@@ -1114,3 +1114,27 @@ def test_manga_template_names_chapters_series_and_web_badges(
 def test_fractional_chapters_keep_distinct_template_paths(chapter, tmp_path):
     paths = {chapter(number).chapter_path(tmp_path) for number in (1, 1.5, 1.6)}
     assert {path.name for path in paths} == {"Chapter 1", "Chapter 1.5", "Chapter 1.6"}
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("format", ["jpg", "cbz", "epub"])
+def test_chapters_named_by_older_versions_are_reused(
+    chapter, tmp_path, monkeypatch, format, explicit
+):
+    item = chapter(1)
+    item.chapter_name = "Foo  Bar..."
+    item.mangafire_format = format
+    title = manga._safe_name(item.series_title)
+    folder = tmp_path / ("Mine" if explicit else title)
+    old = folder / "Chapter 1 - Foo  Bar..."
+    folder.mkdir()
+    if format == "jpg":
+        old.mkdir()
+    else:
+        old.with_name(f"{old.name}.{format}").touch()
+    root = tmp_path / "root" if explicit else tmp_path
+    series_folder = folder if explicit else None
+    assert item.chapter_path(root, series_folder) == old
+    item.chapter_number = 2
+    new = folder / "Chapter 2 - Foo Bar"
+    assert item.chapter_path(root, series_folder) == new

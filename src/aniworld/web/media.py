@@ -7,6 +7,7 @@ from urllib.parse import quote, urlparse
 from ..config import LANG_KEY_MAP, LANG_LABELS, SUPPORTED_PROVIDERS
 from ..extractors import provider_functions
 from ..logger import get_logger
+from ..models.common.naming import shorten_title
 from . import paths
 
 logger = get_logger(__name__)
@@ -229,10 +230,17 @@ def folder_matches_title(folder_name, title):
     more than "Naruto Shippuden" is "Naruto".
     """
     name = _normalise_title(folder_name)
+    short = _normalise_title(shorten_title(FOLDER_UNSAFE.sub("", str(title)).strip()))
     title = _normalise_title(title)
-    if not title or not name.startswith(title):
+    if not name or not title:
         return False
-    return _is_decoration(name[len(title) :].lstrip())
+    # A folder name never ends in a dot, so "Saiki K." alone is "Saiki K".
+    if name == title.rstrip(" ."):
+        return True
+    return any(
+        name.startswith(start) and _is_decoration(name[len(start) :].lstrip())
+        for start in (title, short)
+    )
 
 
 def _title_folders(base, title):

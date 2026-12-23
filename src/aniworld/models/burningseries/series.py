@@ -35,7 +35,7 @@ from ..common.extraction import (
     resolve_stream_url,
 )
 from ..common.http import get_html, get_session
-from ..common.naming import format_path, title_folder
+from ..common.naming import format_path, reuse_existing, title_folder
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 
@@ -461,18 +461,25 @@ class BurningSeriesEpisode(_BSLanguageMixin):
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            self.__episode_path = format_path(
+            title = self.series.title_cleaned
+            season = f"{self.season_number:02d}"
+            path = format_path(
                 self.selected_path,
                 "series",
                 {
-                    "title": self.series.title_cleaned,
+                    "title": title,
                     "year": self.series.release_year,
                     "imdbid": "",
-                    "season": f"{self.season_number:02d}",
+                    "season": season,
                     "episode": f"{self.episode_number:03d}",
                     "language": self.selected_language,
                     "resolution": getattr(self, "_resolution", "unknown"),
                 },
+            )
+            self.__episode_path = reuse_existing(
+                self.selected_path,
+                path,
+                f"{title}/Season {season}/{title} S{season}E{self.episode_number:02d}{path.suffix}",
             )
         return self.__episode_path
 

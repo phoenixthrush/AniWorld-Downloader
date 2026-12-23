@@ -202,13 +202,24 @@
     return false;
   }
 
+  /* The downloader cuts titles at 120 bytes, naming.py does the same */
+  function shortenTitle(title) {
+    const bytes = new TextEncoder().encode(title.replace(/[<>:"/\\|?*]/g, "").trim());
+    if (bytes.length <= 120) return title;
+    return new TextDecoder().decode(bytes.slice(0, 120)).replace(/\uFFFD+$/, "").replace(/[ .]+$/, "");
+  }
+
   function isDownloaded(title) {
     const normalized = normalizeTitle(title);
     if (!normalized) return false;
+    const starts = [normalized, normalizeTitle(shortenTitle(title))];
     return downloadedFolders.some((folder) => {
       const name = normalizeTitle(folder);
-      if (!name.startsWith(normalized)) return false;
-      return isDecoration(name.slice(normalized.length).trimStart());
+      // a folder name never ends in a dot
+      if (name && name === normalized.replace(/[ .]+$/, "")) return true;
+      return starts.some(
+        (start) => name.startsWith(start) && isDecoration(name.slice(start.length).trimStart())
+      );
     });
   }
 

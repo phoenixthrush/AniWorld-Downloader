@@ -26,7 +26,7 @@ try:
     )
     from ..common.extraction import require_provider_link, resolve_stream_url
     from ..common.http import get_html
-    from ..common.naming import format_path, title_folder
+    from ..common.naming import movie_path, title_folder
     from ..common.paths import resolve_download_path
     from ..common.provider_map import host_to_provider
 except ImportError:
@@ -59,7 +59,7 @@ except ImportError:
         resolve_stream_url,
     )
     from aniworld.models.common.http import get_html
-    from aniworld.models.common.naming import format_path, title_folder
+    from aniworld.models.common.naming import movie_path, title_folder
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
 
@@ -355,9 +355,8 @@ class FilmPalastEpisode:
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            self.__episode_path = format_path(
+            self.__episode_path = movie_path(
                 self.selected_path,
-                "movie",
                 {
                     "title": self.title_cleaned or "Movie",
                     "year": self.release_year,

@@ -390,8 +390,11 @@ class MangaFireToChapter:
         """Return page images."""
         return [page.image for page in self.pages]
 
-    def chapter_path(self, root=None) -> Path:
-        """Return the page folder from the manga naming template."""
+    def chapter_path(self, root=None, series_folder=None) -> Path:
+        """Return the page folder from the manga naming template.
+
+        An explicit series folder replaces the one the template would pick.
+        """
         self.__load_volume_metadata()
         # Only fetch the series page for a year when the template uses one.
         year = self.series.release_year if "year" in naming_template("manga") else ""
@@ -403,9 +406,29 @@ class MangaFireToChapter:
             "name": self.chapter_name,
             "language": self.chapter_language,
         }
-        return format_path(
-            self.selected_path if root is None else root, "manga", values
+        root = self.selected_path if root is None else root
+        path = format_path(root, "manga", values)
+        old_name = f"{self._label} {self.chapter_number}"
+        if self.chapter_name:
+            old_name += f" - {self.chapter_name}"
+        if series_folder is None:
+            old_folder = Path(root).expanduser() / values["title"]
+        else:
+            old_folder = Path(series_folder)
+            path = old_folder / path.relative_to(title_folder(root, path))
+        old = old_folder / _safe_name(old_name)
+        # Older versions kept trailing dots and double spaces, so a chapter
+        # already on disk under that name stays there.
+        archive = (
+            f".{self.mangafire_format}"
+            if self.mangafire_format in ("cbz", "epub")
+            else ""
         )
+        for suffix in dict.fromkeys((archive, "")):
+            for folder in (path, old):
+                if folder.with_name(folder.name + suffix).exists():
+                    return folder
+        return path
 
     @property
     def folder_name(self) -> str:
@@ -886,15 +909,8 @@ class MangaFireToSeries:
         for index, chapter in enumerate(selected_chapters, start=1):
             if format:
                 chapter.mangafire_format = format
-            path = chapter.chapter_path(root)
-            # An explicit folder replaces the series folder the template would pick.
-            chapter_folder = (
-                folder / path.relative_to(title_folder(root, path))
-                if explicit
-                else path
-            )
             chapter.download(
-                chapter_folder,
+                chapter.chapter_path(root, folder if explicit else None),
                 chapter_index=index,
                 total_chapters=total_chapters,
             )

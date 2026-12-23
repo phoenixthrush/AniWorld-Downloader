@@ -10,6 +10,7 @@ from aniworld.models.common.naming import (
     naming_template,
     numbered_episode_path,
     title_folder,
+    validate_naming_template,
 )
 
 SERIES = {
@@ -221,3 +222,64 @@ def test_an_old_file_name_in_the_same_folder_is_reused(tmp_path, monkeypatch):
     assert numbered_episode_path(_episode(tmp_path), 2) == (tmp_path / "Show", old)
     new = numbered_episode_path(_episode(tmp_path), 3)[1]
     assert new.name == "Show (2018) S01E003.mkv"
+
+
+def test_a_title_keeps_its_own_trailing_dot(tmp_path):
+    title = "The Disastrous Life of Saiki K."
+    path = format_path(tmp_path, "series", {**SERIES, "title": title})
+    assert path.parent.parent.name == f"{title} (2002) [imdbid-tt0409591]"
+    assert path.name == f"{title} S01E001.mkv"
+    # A path part itself must not end in a dot, Windows drops it.
+    bare = format_path(tmp_path, "movie", {"title": title})
+    assert bare.relative_to(tmp_path).parts == (title[:-1], f"{title[:-1]}.mkv")
+
+
+@pytest.mark.parametrize("resolution", ["", " {resolution}"])
+def test_an_episode_in_the_old_range_folder_is_found_next_to_a_new_folder(
+    tmp_path, monkeypatch, resolution
+):
+    template = "{title} ({year})/{title} S{season}E{episode}" + resolution
+    monkeypatch.setenv("ANIWORLD_SERIES_NAMING_TEMPLATE", f"{template}.mkv")
+    label = " 1080p" if resolution else ""
+    old = tmp_path / "Show (2018-2023)" / f"Show S01E002{label}.mkv"
+    old.parent.mkdir()
+    old.touch()
+    (tmp_path / "Show (2018)").mkdir()
+    episode = _episode(tmp_path)
+    assert numbered_episode_path(episode, 2) == (old.parent, old)
+    assert numbered_episode_path(episode, 3)[0] == tmp_path / "Show (2018)"
+    label = " unknown" if resolution else ""
+    new = tmp_path / "Show (2018)" / f"Show S01E002{label}.mkv"
+    new.touch()
+    assert numbered_episode_path(episode, 2) == (new.parent, new)
+
+
+@pytest.mark.parametrize(
+    "kind, template, required",
+    [
+        ("movie", "Movies/movie ({year}).mkv", "{title}"),
+        ("manga", "{title}/{type} - {name}", "{number}"),
+    ],
+)
+def test_templates_must_tell_downloads_apart(
+    tmp_path, monkeypatch, kind, template, required
+):
+    monkeypatch.setenv(f"ANIWORLD_{kind.upper()}_NAMING_TEMPLATE", template)
+    values = {"title": "T", "year": "2020", "type": "Chapter", "name": "N"}
+    with pytest.raises(ValueError, match="must contain") as error:
+        format_path(tmp_path, kind, values)
+    assert required in str(error.value)
+
+
+def test_required_placeholders_accept_percent_signs():
+    validate_naming_template("movie", "%title%.mkv")
+    validate_naming_template("manga", "%title%/%number%")
+
+
+def test_a_movie_without_its_folder_needs_the_title_in_the_file_name(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_NAMING_TEMPLATE", "{title}/movie.mkv")
+    assert format_path(tmp_path, "movie", {"title": "T"}) == tmp_path / "T/movie.mkv"
+    with pytest.raises(ValueError, match="must contain"):
+        format_path(tmp_path, "movie", {"title": "T"}, folders=False)

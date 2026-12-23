@@ -1,5 +1,6 @@
 """Naming templates for series, movies and manga, shared by every site."""
 
+import glob
 import os
 import re
 import string
@@ -36,6 +37,8 @@ NAMING_PLACEHOLDERS = {
     "movie": ("title", "year", "imdbid", "language", "resolution"),
     "manga": ("title", "year", "type", "number", "name", "language"),
 }
+# Without these, different movies or chapters would share one path.
+_REQUIRED_PLACEHOLDERS = {"movie": "title", "manga": "number"}
 VIDEO_EXTENSIONS = ("mkv", "mp4")
 # Older setups only had one template; it still names series.
 LEGACY_NAMING_TEMPLATE_ENV = "ANIWORLD_NAMING_TEMPLATE"
@@ -61,6 +64,8 @@ _RESERVED_NAMES = {
 _MAX_NAME_BYTES = 200
 _MAX_VALUE_BYTES = 120
 _LONG_VALUES = ("title", "name")
+# Stands for whatever resolution an existing file was named with
+_ANY_RESOLUTION = "__ANY_RESOLUTION__"
 
 
 def naming_kind(item):
@@ -123,6 +128,12 @@ def validate_naming_template(kind, template):
                 f"Unsupported placeholder {{{field}}} in the {kind} naming "
                 f"template {template!r}. {hint}"
             )
+    required = _REQUIRED_PLACEHOLDERS.get(kind)
+    if required and required not in {name for _, name, _, _ in fields}:
+        raise ValueError(
+            f"The {kind} naming template {template!r} must contain "
+            f"{{{required}}}, otherwise different downloads share one path. {hint}"
+        )
 
 
 def _split_extension(file_part, kind):
@@ -147,8 +158,13 @@ def _clean_value(key, value):
         match = _YEAR.search(text)
         text = match.group(0) if match else ""
     text = _CONTROL_CHARS.sub("", clean_title(text))
-    # Cut long titles here, so the rendered name keeps its S01E001 or year.
-    return _fit(text, _MAX_VALUE_BYTES).rstrip(" .") if key in _LONG_VALUES else text
+    return shorten_title(text) if key in _LONG_VALUES else text
+
+
+def shorten_title(text):
+    """Cut a long title, so the rendered name keeps its S01E001 or year."""
+    short = _fit(text, _MAX_VALUE_BYTES)
+    return text if short == text else short.rstrip(" .")
 
 
 def _fit(name, limit):
@@ -181,6 +197,8 @@ def format_path(root, kind, values, *, file_values=None, folders=True):
     inside a franchise folder. `folders=False` keeps only the file name.
     """
     template = naming_template(kind)
+    if not folders:
+        template = re.split(r"[\\/]", template)[-1]
     validate_naming_template(kind, template)
     *folder_parts, file_part = re.split(r"[\\/]", _with_braces(template, kind))
     file_part, extension = _split_extension(file_part, kind)
@@ -191,7 +209,7 @@ def format_path(root, kind, values, *, file_values=None, folders=True):
         **cleaned,
         **{key: _clean_value(key, value) for key, value in (file_values or {}).items()},
     }
-    names = [_tidy(part.format(**cleaned)) for part in folder_parts] if folders else []
+    names = [_tidy(part.format(**cleaned)) for part in folder_parts]
     names = [name for name in names if name not in {"", ".", ".."}]
     stem = _tidy(file_part.format(**file_cleaned), _MAX_NAME_BYTES - len(extension))
     if stem in {"", ".", ".."}:
@@ -204,6 +222,95 @@ def title_folder(root, path):
     root = Path(root).expanduser()
     parts = Path(path).relative_to(root).parts
     return root / parts[0] if len(parts) > 1 else root
+
+
+def _find_file(path):
+    """`path` if that file exists, whatever resolution it was named with."""
+    text = str(path)
+    if _ANY_RESOLUTION not in text:
+        return path if path.is_file() else None
+    wanted = re.escape(text).replace(_ANY_RESOLUTION, r"(?:\d+p|unknown)")
+    matches = glob.glob(glob.escape(text).replace(_ANY_RESOLUTION, "*"))
+    return next((Path(m) for m in sorted(matches) if re.fullmatch(wanted, m)), None)
+
+
+def reuse_existing(root, path, *old_paths):
+    """`path`, or the first old path that exists while `path` does not.
+
+    Older versions named some downloads differently. Those files stay where
+    they are instead of being downloaded again.
+    """
+    if path.is_file():
+        return path
+    root = Path(root).expanduser()
+    for old in old_paths:
+        old = root / old
+        if not old.is_relative_to(root) or ".." in old.relative_to(root).parts:
+            continue
+        # Only the resolution may differ, so nothing was named differently.
+        same = re.escape(str(old)).replace(_ANY_RESOLUTION, r"[^/\\]*")
+        if re.fullmatch(same, str(path)):
+            continue
+        found = _find_file(old)
+        if found:
+            return found
+    return path
+
+
+def movie_path(root, values, *, folders=True):
+    """The movie template's path, or the "Title (Year)" file of older versions."""
+    path = format_path(root, "movie", values, folders=folders)
+    title, year = values["title"], values["year"]
+    name = f"{title} ({year})" if year else title
+    old = f"{name}{path.suffix}"
+    return reuse_existing(root, path, f"{name}/{old}" if folders else old)
+
+
+def series_path(root, values, *, file_values=None):
+    """The series template's path, or the untidied file of older versions."""
+    root = Path(root).expanduser()
+    path = format_path(root, "series", values, file_values=file_values)
+    old_values = {**values, "resolution": _ANY_RESOLUTION}
+    _, old = _old_series_path(root, old_values, path.suffix, file_values=file_values)
+    parts = [
+        re.sub(r"\s*\[imdbid-\]\s*", "", part).strip()
+        for part in old.relative_to(root).parts
+    ]
+    return reuse_existing(root, path, Path(*parts))
+
+
+def old_template_paths(root, values, *, is_series, movie_folder=True):
+    """Where older versions put MegaKino and Moflix files, movies included.
+
+    They named both from the one template that names series today.
+    """
+    template = naming_template("series")
+    for key in values:
+        template = template.replace(f"%{key}%", f"{{{key}}}")
+    values = {key: clean_title(str(value or "")) for key, value in values.items()}
+    values["resolution"] = _ANY_RESOLUTION
+    parts = template.split("/")
+    if not is_series:
+        parts = [part for part in parts[:-1] if "{season}" not in part] + parts[-1:]
+        parts[-1] = parts[-1].replace("{title} S{season}E{episode}", "{title} ({year})")
+        parts[-1] = parts[-1].replace("S{season}E{episode}", "")
+        if not movie_folder:
+            parts = parts[-1:]
+    stem, extension = split_template_extension(parts[-1])
+    parts[-1] = f"{stem}.{extension or 'mkv'}"
+    formatted = []
+    for part in parts:
+        try:
+            part = part.format(**values)
+        except (KeyError, IndexError, ValueError):
+            # A broken series template must not stop a movie.
+            return []
+        part = re.sub(r"\s*\[imdbid-\]\s*", " ", part)
+        part = clean_title(part.replace("()", ""))
+        part = re.sub(r"\s+", " ", part).strip(" .")
+        if part not in {"", ".", ".."}:
+            formatted.append(part)
+    return [Path(root).expanduser().joinpath(*formatted)]
 
 
 def _numbered_values(episode, number, padding):
@@ -233,6 +340,13 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
     if legacy_folders:
         return legacy
     base = title_folder(episode.selected_path, path)
+    if legacy[1] != path:
+        _, old = _legacy_numbered_episode_path(
+            episode, number, padding=padding, resolution=_ANY_RESOLUTION
+        )
+        existing = reuse_existing(episode.selected_path, path, old)
+        if existing != path:
+            return title_folder(episode.selected_path, existing), existing
     legacy_base = legacy[0].expanduser()
     if (
         legacy_base != base
@@ -242,20 +356,28 @@ def numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
         and not base.is_dir()
     ):
         return legacy
-    if (
-        legacy_base == base
-        and legacy[1] != path
-        and legacy[1].is_file()
-        and not path.is_file()
-    ):
-        return legacy
     return base, path
 
 
-def _legacy_numbered_episode_path(episode, number, *, padding=3, legacy_folders=False):
+def _legacy_numbered_episode_path(
+    episode, number, *, padding=3, legacy_folders=False, resolution=None
+):
+    values = _numbered_values(episode, number, padding)
+    if resolution:
+        values["resolution"] = resolution
+    return _old_series_path(
+        episode.selected_path,
+        values,
+        f".{episode._file_extension}",
+        legacy_folders=legacy_folders,
+    )
+
+
+def _old_series_path(
+    root, values, extension, *, file_values=None, legacy_folders=False
+):
     """Paths as versions before the shared formatter rendered them."""
     template = naming_template("series")
-    values = _numbered_values(episode, number, padding)
     folders, _, filename = template.rpartition("/")
     for key in values:
         placeholder = f"%{key}%"
@@ -264,12 +386,13 @@ def _legacy_numbered_episode_path(episode, number, *, padding=3, legacy_folders=
         if not legacy_folders:
             folders = folders.replace(placeholder, replacement)
     parts = folders.split("/") if "/" in template else []
-    base = Path(episode.selected_path)
+    base = Path(root)
     if parts:
         base /= parts[0].format(**values)
     folder = base / parts[1].format(**values) if len(parts) > 1 else base
     filename, _ = split_template_extension(filename)
-    return base, folder / f"{filename.format(**values)}.{episode._file_extension}"
+    filename = filename.format(**{**values, **(file_values or {})})
+    return base, folder / f"{filename}{extension}"
 
 
 def legacy_numbered_episode_paths(episode):

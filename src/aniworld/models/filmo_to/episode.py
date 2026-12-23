@@ -13,7 +13,7 @@ from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
 from ..common.extraction import resolve_stream_url
 from ..common.http import CaptchaRequired, get_session, is_captcha_page
-from ..common.naming import format_path, title_folder
+from ..common.naming import movie_path, title_folder
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 
@@ -306,9 +306,8 @@ class FilmoEpisode:
 
     @property
     def _episode_path(self):
-        return format_path(
+        return movie_path(
             self.selected_path,
-            "movie",
             {
                 "title": self.title_cleaned,
                 "year": self.release_year,

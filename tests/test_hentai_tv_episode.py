@@ -40,6 +40,16 @@ def test_missing_year_leaves_no_empty_brackets(episode, monkeypatch, tmp_path):
     assert episode._episode_path == tmp_path / "Example/Season 01/Example S01E002.mkv"
 
 
+def test_a_file_in_the_old_folder_with_empty_brackets_is_reused(
+    episode, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(module.HentaiTVEpisode, "_metadata", property(lambda self: {}))
+    old = tmp_path / "Example ()/Season 01/Example S01E002.mkv"
+    old.parent.mkdir(parents=True)
+    old.touch()
+    assert episode._episode_path == old
+
+
 def test_legacy_placeholders_and_updated_settings(episode, monkeypatch, tmp_path):
     monkeypatch.setenv(
         "ANIWORLD_SERIES_NAMING_TEMPLATE",

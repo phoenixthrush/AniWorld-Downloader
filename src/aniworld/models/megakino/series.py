@@ -28,7 +28,7 @@ try:
         watch as episode_watch,
     )
     from ..common.extraction import require_provider_link, resolve_stream_url
-    from ..common.naming import format_path
+    from ..common.naming import format_path, old_template_paths, reuse_existing
     from ..common.paths import resolve_download_path
     from ..common.provider_map import host_to_provider
 except ImportError:
@@ -59,7 +59,11 @@ except ImportError:
         require_provider_link,
         resolve_stream_url,
     )
-    from aniworld.models.common.naming import format_path
+    from aniworld.models.common.naming import (
+        format_path,
+        old_template_paths,
+        reuse_existing,
+    )
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
 
@@ -1033,20 +1037,21 @@ class MegaKinoEpisode:
     @property
     def _episode_path(self):
         if self.__episode_path is None:
+            values = {
+                "title": self.title_cleaned,
+                "year": self.release_year,
+                "imdbid": "",
+                "season": "01" if self.is_series else "",
+                "episode": f"{(self.__episode_index or 1):03d}"
+                if self.is_series
+                else "",
+                "language": self.selected_language,
+                "resolution": getattr(self, "_resolution", "unknown"),
+            }
             path = format_path(
                 self.selected_path,
                 self.naming_kind,
-                {
-                    "title": self.title_cleaned,
-                    "year": self.release_year,
-                    "imdbid": "",
-                    "season": "01" if self.is_series else "",
-                    "episode": f"{(self.__episode_index or 1):03d}"
-                    if self.is_series
-                    else "",
-                    "language": self.selected_language,
-                    "resolution": getattr(self, "_resolution", "unknown"),
-                },
+                values,
                 folders=self.is_series or movie_folder_enabled(),
             )
             extension = path.suffix.lstrip(".")
@@ -1061,8 +1066,16 @@ class MegaKinoEpisode:
                     / f"{self.title_cleaned} ({self.release_year}).{extension}"
                 )
             # Keep old downloads in place; new downloads use the full template.
-            self.__episode_path = (
-                path if path.exists() or not legacy.exists() else legacy
+            self.__episode_path = reuse_existing(
+                self.selected_path,
+                path,
+                *old_template_paths(
+                    self.selected_path,
+                    values,
+                    is_series=self.is_series,
+                    movie_folder=movie_folder_enabled(),
+                ),
+                legacy,
             )
         return self.__episode_path
 

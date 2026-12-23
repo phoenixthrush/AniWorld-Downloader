@@ -285,7 +285,7 @@ def _preview_episode(root, language):
 def preview_paths(download_path=None):
     """The full path a movie and an episode would be written to."""
     from ..models.common.common import movie_folder_enabled
-    from ..models.common.naming import format_path
+    from ..models.common.naming import format_path, validate_naming_template
 
     root = (
         paths.expand(download_path) if download_path else paths.default_download_path()
@@ -305,6 +305,7 @@ def preview_paths(download_path=None):
                 folders=movie_folder_enabled(),
             )
         )
+        validate_naming_template("manga", _naming_template("manga"))
     except ValueError as exc:
         # The downloader raises the same way on the first download, so saying
         # it here is the whole point of having a preview

@@ -15,7 +15,7 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from ..common.naming import format_path, title_folder
+from ..common.naming import series_path, title_folder
 from ..common.paths import resolve_download_path
 from .series import HanimeTVSeries
 
@@ -256,9 +256,8 @@ class HanimeTVEpisode:
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            self.__episode_path = format_path(
+            self.__episode_path = series_path(
                 self.selected_path,
-                "series",
                 {
                     "title": self.series.title_cleaned,
                     "year": self.series.release_year,

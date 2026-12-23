@@ -127,3 +127,21 @@ def test_custom_movie_template_and_legacy_movie(model, tmp_path, monkeypatch):
     legacy.touch()
     episode.selected_path = episode.selected_path
     assert episode._episode_path == legacy
+
+
+@pytest.mark.parametrize("series_template", ["{title} S{season}E{episode}", "{nope}"])
+def test_movies_named_by_the_old_single_template_are_reused(
+    model, tmp_path, monkeypatch, series_template
+):
+    episode, _, _ = model
+    monkeypatch.setattr(type(episode), "is_series", False)
+    monkeypatch.setenv(
+        "ANIWORLD_SERIES_NAMING_TEMPLATE",
+        f"Media/{{title}}/{series_template} {{resolution}}.mkv",
+    )
+    old = tmp_path / "Media" / "Example" / "Example (2024) 1080p.mkv"
+    old.parent.mkdir(parents=True)
+    old.touch()
+    # A broken series template must not stop a movie.
+    new = tmp_path / "Example (2024)" / "Example (2024).mkv"
+    assert episode._episode_path == (new if "nope" in series_template else old)
