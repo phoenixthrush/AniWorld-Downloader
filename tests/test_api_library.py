@@ -553,6 +553,51 @@ def test_a_genre_a_site_does_not_have_is_a_404(client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Providers
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("codes", "failing", "expected", "requested"),
+    [
+        (
+            ["de", "des"],
+            None,
+            {"German Dub": ["VOE"], "German Sub": ["VOE"]},
+            ["de", "des"],
+        ),
+        (["des"], None, {"German Sub": ["VOE"]}, ["de", "des"]),
+        (["de", "des"], "de", {"German Sub": ["VOE"]}, ["de", "des"]),
+        (["de", "des"], "des", {"German Dub": ["VOE"]}, ["de", "des"]),
+    ],
+)
+def test_burningseries_providers_cover_every_offered_language(
+    client, monkeypatch, codes, failing, expected, requested
+):
+    from aniworld.models.burningseries import series as bs
+
+    fetched = []
+
+    def fetch(path):
+        code = path.rsplit("/", 1)[1]
+        fetched.append(code)
+        if code == failing:
+            raise ConnectionError("page unavailable")
+        # The site serves another language when the requested one is missing.
+        served = code if code in codes else codes[0]
+        options = "".join(f'<option value="{c}">{c}</option>' for c in codes)
+        return (
+            f'<select class="series-language">{options}</select>'
+            f'<a href="serie/Naruto/1/1-Title/{served}/VOE">VOE</a>'
+        )
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    response = client.get(
+        "/api/providers?url=https://bs.cine.to/serie/Naruto/1/1-Title/de"
+    )
+    assert response.get_json() == {"providers": expected}
+    assert fetched == requested
+
+
+# ---------------------------------------------------------------------------
 # Browse rows
 # ---------------------------------------------------------------------------
 def test_a_browse_row_is_served_from_the_cache(client):

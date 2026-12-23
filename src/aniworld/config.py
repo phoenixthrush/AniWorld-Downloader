@@ -579,13 +579,13 @@ BURNINGSERIES_SERIES_PATTERN = re.compile(
 
 # /serie/<slug>/<season>[/<lang>]
 BURNINGSERIES_SEASON_PATTERN = re.compile(
-    rf"^https?://{BS_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+/\d+(?:/[a-z]{{2}})?/?$",
+    rf"^https?://{BS_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+/\d+(?:/[a-z]{{2,3}})?/?$",
     re.IGNORECASE,
 )
 
 # /serie/<slug>/<season>/<episode-slug>/<lang>
 BURNINGSERIES_EPISODE_PATTERN = re.compile(
-    rf"^https?://{BS_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+/\d+/[^/]+/[a-z]{{2}}/?$",
+    rf"^https?://{BS_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+/\d+/[^/]+/[a-z]{{2,3}}/?$",
     re.IGNORECASE,
 )
 

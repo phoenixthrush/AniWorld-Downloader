@@ -121,10 +121,12 @@ def absolute_poster(poster, page_url):
 # ---------------------------------------------------------------------------
 BADGE_ORDER = ("German Dub", "German Sub", "English Dub", "English Sub")
 
-# serienstream and friends only expose dubs, and use plain enum-keyed dicts
+# serienstream and friends use plain enum-keyed dicts, burning-series adds subs
 _PLAIN_LABELS = {
     ("German", "None"): "German Dub",
+    ("Japanese", "German"): "German Sub",
     ("English", "None"): "English Dub",
+    ("Japanese", "English"): "English Sub",
 }
 
 
