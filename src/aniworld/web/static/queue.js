@@ -140,7 +140,10 @@
     const captcha = errors.find((entry) => entry.captcha_url);
     const rows = errors
       .slice(0, 8)
-      .map((entry) => `<li>${esc(entry.error || "")}</li>`)
+      .map(
+        (entry) =>
+          `<li>${entry.language ? `${esc(entry.language)}: ` : ""}${esc(entry.error || "")}</li>`
+      )
       .join("");
 
     let markup = `<details class="queue-errors" data-errors-for="${item.id}"${openErrors.has(item.id) ? " open" : ""}><summary>${t("queue.errors", "Errors")} (${errors.length})</summary><ul>${rows}</ul></details>`;

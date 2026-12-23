@@ -11,7 +11,7 @@ import time
 from ..logger import get_logger
 from ..providers import normalize_url, resolve_provider
 from . import db, paths, webhook
-from .media import mangafire_format, provider_map
+from .media import BADGE_ORDER, mangafire_format, provider_map
 from .settings_store import english_sub_disabled
 
 logger = get_logger(__name__)
@@ -199,31 +199,39 @@ def _download_all_languages(queue_id, index, url, extra, item, errors):
         provider, episode = _build_episode(
             url, extra, dict(item, language="German Dub"), None
         )
-        probes = [episode]
+        no_english_sub = english_sub_disabled()
+        probes = {None: episode}
         if provider.name == "BurningSeries":
-            # One page per dub, and provider_data only reads its own language's page
-            probes.append(
-                _build_episode(url, extra, dict(item, language="English Dub"), None)[1]
-            )
+            # One page per language, and provider_data only reads its own page
+            probes = {
+                language: _build_episode(
+                    url, extra, dict(item, language=language), None
+                )[1]
+                for language in BADGE_ORDER
+                if not (no_english_sub and language == "English Sub")
+            }
         offered = {}
-        probe_error = None
-        for probe in probes:
+        failures = []
+        for language, probe in probes.items():
             try:
                 offered.update(
                     provider_map(
                         getattr(probe, "provider_data", None),
-                        drop_english_sub=english_sub_disabled(),
+                        drop_english_sub=no_english_sub,
                     )
                 )
             except Exception as exc:
-                logger.warning("Language probe failed for %s: %s", url, exc)
-                probe_error = exc
-        if not offered and probe_error:
-            raise probe_error
+                if language is None:
+                    raise
+                logger.warning("%s probe failed for %s: %s", language, url, exc)
+                failures.append({"url": url, "error": str(exc), "language": language})
+        if failures and not db.cancel_flags(queue_id)[1]:
+            errors.extend(failures)
+            db.update_queue_errors(queue_id, errors)
         # Dubs first: in a shared file a later Dub only adds its audio, so a Sub
         # downloaded first would leave no video without burned-in subtitles
         languages = sorted(offered, key=lambda language: language.endswith(" Sub"))
-        if not languages:
+        if not languages and not failures:
             raise ValueError("No downloadable languages found")
     except Exception as exc:
         if db.cancel_flags(queue_id)[1]:
