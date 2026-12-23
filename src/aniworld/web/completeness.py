@@ -16,6 +16,7 @@ import re
 import threading
 import time
 import unicodedata
+from itertools import groupby
 
 from ..logger import get_logger
 from ..models.common.numbering import downloaded_episode_owners
@@ -36,10 +37,13 @@ _SEPARATORS = re.compile(r"[._;]+|\s+-\s+")
 
 # Seconds between two requests to the site. A library-wide check otherwise
 # fires a search and the season scrapes for every folder back to back, and the
-# site starts refusing after a few dozen.
-_REQUEST_INTERVAL = 1.5
-# Pauses before retrying a search that failed.
-_RETRY_DELAYS = (5, 15)
+# site starts refusing after a few dozen. Its search allows 30 per minute.
+_REQUEST_INTERVAL = 2.1
+# Pauses before retrying a search that failed. The last one outlasts the site's
+# one-minute limit.
+_RETRY_DELAYS = (5, 60)
+# Failed searches in a row after which the site counts as unreachable.
+_MAX_SEARCH_FAILURES = 3
 _request_lock = threading.Lock()
 _last_request = 0.0
 
@@ -104,11 +108,12 @@ def _search(keyword):
 def _pick(folder_name, results):
     """(title, url) of the result this folder holds, or None.
 
-    The library's own strict match wins. Failing that, a result whose title
-    equals the folder name once punctuation is ignored, and then one whose title
-    contains it ("Bunny Girl Senpai" in "Rascal Does Not Dream of Bunny Girl
-    Senpai"); each only when exactly one result qualifies, so a vague hit never
-    pulls a wrong series into the report.
+    The library's own strict match wins, the longest title if several match:
+    "Shaman King (2021)" also starts with "Shaman King". Failing that, a result
+    whose title equals the folder name once punctuation is ignored, and then one
+    whose title contains it ("Bunny Girl Senpai" in "Rascal Does Not Dream of
+    Bunny Girl Senpai"); each only when exactly one result qualifies. Rows
+    that need attention name the matched title, so a wrong match shows there.
     """
     candidates = []
     for result in results or []:
@@ -116,9 +121,9 @@ def _pick(folder_name, results):
         url = result.get("url") or ""
         if title and url:
             candidates.append((title, url))
-    for title, url in candidates:
-        if folder_matches_title(folder_name, title):
-            return title, url
+    strict = [c for c in candidates if folder_matches_title(folder_name, c[0])]
+    if strict:
+        return max(strict, key=lambda c: len(c[0]))
     key = _loose_key(_search_keyword(folder_name))
     if len(key) < 4:
         return None
@@ -176,13 +181,22 @@ def _coverage(series_url, have):
     Each missing episode carries the language labels the season listing shows
     for it: an empty list means it is listed but not out yet, ``None`` that the
     provider does not say.
+
+    Raises ``ValueError("no-episodes")`` when the page lists no seasons or a
+    season lists no episodes. The site lists episodes before they air, so that
+    means the page could not be read, not that nothing is missing.
     """
     _pace()
     series = resolve_provider(series_url).series_cls(url=series_url)
     total = 0
     missing = {}
+    if not series.seasons:
+        raise ValueError("no-episodes")
     for season in series.seasons:
+        _pace()
         episodes = season.episodes
+        if not episodes:
+            raise ValueError("no-episodes")
         languages = _episode_languages(season)
         downloaded_urls = set(
             downloaded_episode_owners(episodes, have, strict=False).values()
@@ -234,24 +248,15 @@ def _folder_languages(folder):
 
 def _title_folders():
     """Every title folder on disk with a human label for where it sits."""
-    separated = paths.lang_separation_enabled()
+    from .autosync import _library_folders
+
     found = []
-    for root_name, _path_id, root in paths.download_roots():
-        bases = (
-            [(root / name, f"{root_name} / {name}") for name in paths.ALL_LANG_FOLDERS]
-            if separated
-            else [(root, root_name)]
-        )
-        for base, label in bases:
-            if not base.is_dir():
-                continue
-            try:
-                children = sorted(base.iterdir(), key=lambda p: p.name.lower())
-            except OSError:
-                continue
-            for folder in children:
-                if folder.is_dir() and not folder.name.startswith("."):
-                    found.append((folder, label))
+    for _base, entries in groupby(_library_folders(), key=lambda e: e[0].parent):
+        for folder, _path_id, lang_folder, root_name in sorted(
+            entries, key=lambda e: e[0].name.lower()
+        ):
+            label = f"{root_name} / {lang_folder}" if lang_folder else root_name
+            found.append((folder, label))
     return found
 
 
@@ -272,6 +277,7 @@ def _check_folder(folder, where):
     series_url, matched_title, reason = _match_series_url(folder.name)
     if not series_url:
         return {**row, "status": reason or "no-match"}
+    row.update(series_url=series_url, matched_title=matched_title)
 
     try:
         total, by_url = _coverage(series_url, have)
@@ -285,8 +291,6 @@ def _check_folder(folder, where):
     missing, waiting, unreleased = split_by_language(by_url, languages)
     return {
         **row,
-        "series_url": series_url,
-        "matched_title": matched_title,
         "online_total": total,
         "languages": sorted(languages),
         "missing": len(missing),
@@ -297,29 +301,33 @@ def _check_folder(folder, where):
     }
 
 
-def run_check(limit=None):
+def run_check():
     """Walk the library once and return a report dict. Read-only, no queueing."""
     if not _run_lock.acquire(blocking=False):
         raise RuntimeError("A completeness check is already running")
 
     try:
         folders = _title_folders()
-        if limit:
-            folders = folders[:limit]
 
         with _state_lock:
             _state["running"] = True
             _state["progress"] = {"done": 0, "total": len(folders)}
 
         rows = []
+        failures = 0
         for index, (folder, where) in enumerate(folders, start=1):
             row = _check_folder(folder, where)
             if row is not None:
                 rows.append(row)
+                failed = row["status"] == "search-failed"
+                failures = failures + 1 if failed else 0
             with _state_lock:
                 _state["progress"] = {"done": index, "total": len(folders)}
+            if failures == _MAX_SEARCH_FAILURES:
+                break
 
         report = {
+            "stopped": failures == _MAX_SEARCH_FAILURES,
             "checked": len(rows),
             "complete": sum(1 for r in rows if r["status"] == "complete"),
             "incomplete": sum(1 for r in rows if r["status"] == "incomplete"),

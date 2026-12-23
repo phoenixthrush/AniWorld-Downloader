@@ -131,6 +131,11 @@
       "library.check_incomplete": "Unvollständig",
       "library.check_no_match": "Online nicht gefunden",
       "library.check_search_failed": "Suche fehlgeschlagen",
+      "library.check_summary":
+        "{complete} vollständig, {incomplete} unvollständig, {missing} Folge(n) fehlen, {unmatched} nicht gefunden",
+      "library.check_stopped": "aniworld.to ist nicht erreichbar. Die Prüfung wurde abgebrochen.",
+      "library.check_no_episodes": "Auf aniworld.to konnten keine Folgen gelesen werden",
+      "library.check_matched": "verglichen mit: {title}",
       "library.check_missing_n": "{n} fehlen",
       "library.check_waiting_n": "{n} noch nicht auf {lang}",
       "library.check_unreleased_n": "{n} noch nicht erschienen",

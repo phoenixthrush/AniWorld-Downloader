@@ -235,12 +235,6 @@ def episode_keys(name):
     return keys or [(season, first)]
 
 
-# FOLDER_UNSAFE, _normalise_title and folder_matches_title now live in
-# models.common.titles (imported at the top of this module) so the download
-# models can reuse the one matcher. They are re-exported above for the web
-# callers and tests that still import them from here.
-
-
 # clean_title strips these from a folder name, so a title still carrying them
 # would never match its own folder. A test keeps the two lists in step.
 FOLDER_UNSAFE = re.compile(r'[<>:"/\\|?*]')

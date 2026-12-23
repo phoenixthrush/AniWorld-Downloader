@@ -346,19 +346,29 @@
     return parts.join(" · ");
   }
 
+  function checkMatchedNote(row) {
+    return t("library.check_matched", "compared with: {title}")
+      .replace("{title}", () => esc(row.matched_title));
+  }
+
   function checkRowDetail(row) {
     if (row.status === "incomplete") {
       const waiting = checkWaitingNote(row);
       return (
         `${row.have}/${row.online_total} ${t("library.episodes", "ep")} · ` +
         t("library.check_missing_n", "{n} missing").replace("{n}", row.missing) +
-        (waiting ? ` · ${waiting}` : "")
+        (waiting ? ` · ${waiting}` : "") +
+        ` · ${checkMatchedNote(row)}`
       );
     }
     if (row.status === "no-match" || row.status === "search-failed") {
       return `${row.have} ${t("library.episodes", "ep")} ${t("library.check_local_only", "on disk")}`;
     }
-    return row.reason ? esc(row.reason) : "";
+    const reason =
+      row.reason === "no-episodes"
+        ? t("library.check_no_episodes", "No episodes could be read from aniworld.to")
+        : esc(row.reason);
+    return row.matched_title ? `${reason} · ${checkMatchedNote(row)}` : reason;
   }
 
   // Only "not found": a failed search is worth seeing, the site may be down
@@ -424,7 +434,10 @@
       return;
     }
 
-    checkReport.innerHTML = rows
+    const stopped = report.stopped && !state.running
+      ? `<div class="empty-state">${t("library.check_stopped", "aniworld.to is not reachable. The check was stopped.")}</div>`
+      : "";
+    checkReport.innerHTML = stopped + rows
       .map((row) => {
         const cls = CHECK_STATUS_CLASS[row.status] || "status-queued";
         const where = row.where
@@ -463,11 +476,13 @@
       checkBtn.textContent = t("library.check", "Check completeness");
       return;
     }
+    if (state.running || state.report) checkPanel.hidden = false;
     renderCheckReport(state);
     checkBtn.disabled = Boolean(state.running);
     checkBtn.textContent = state.running
       ? t("library.check_running", "Checking...")
       : t("library.check", "Check completeness");
+    clearTimeout(checkTimer);
     if (state.running) checkTimer = setTimeout(pollCheck, 2000);
   }
 
@@ -480,14 +495,12 @@
       try {
         await apiSend("/api/library/check", "POST");
       } catch (error) {
+        // A run may already be going (HTTP 409): the poll below shows it
         showToast(error.message);
-        checkBtn.disabled = false;
-        checkBtn.textContent = t("library.check", "Check completeness");
-        return;
       }
-      if (checkTimer) clearTimeout(checkTimer);
       pollCheck();
     });
+    pollCheck();
   }
 
   load();
