@@ -467,6 +467,51 @@ def fetch_new_episodes():
         return None
 
 
+def _parse_sto_feed(html):
+    # Ger-Sub (english-german) is dropped, the s.to models only download dubs
+    flags = {"german", "english"}
+    episodes = {}
+    for row in re.findall(r"<tr\b[^>]*>.*?</tr>", html, re.DOTALL):
+        link = re.search(
+            r'<a\b[^>]*href="(/serie/[^"/]+/staffel-(\d+)/episode-(\d+))"[^>]*>(.*?)</a>',
+            row,
+            re.DOTALL,
+        )
+        if not link:
+            continue
+        # One canonical host so exclusions and the queue see the same URL
+        url = f"https://serienstream.to{link[1]}"
+        date = re.search(r"<td\b[^>]*>(.*?)</td>", row, re.DOTALL)
+        entry = episodes.setdefault(
+            url,
+            {
+                "title": text(link[4]),
+                "url": url,
+                "season": int(link[2]),
+                "episode": int(link[3]),
+                "date": text(date[1]) if date else "",
+                "languages": [],
+            },
+        )
+        for flag in re.findall(r'href="#icon-flag-([a-z-]+)"', row):
+            if flag in flags and flag not in entry["languages"]:
+                entry["languages"].append(flag)
+    return list(episodes.values())
+
+
+def fetch_new_sto_episodes():
+    """Read serienstream.to's latest episode releases, merged by URL."""
+    try:
+        from .models.s_to.http import response_text, sto_get
+
+        url = "https://serienstream.to/neue-episoden"
+        response = sto_get(url, timeout=15)
+        return _parse_sto_feed(response_text(response, url))
+    except Exception as exc:
+        logger.error("Failed to fetch new s.to episodes: %s", exc)
+        return None
+
+
 @_cache_homepage
 def _fetch_homepage():
     """Fetch the AniWorld homepage HTML."""
