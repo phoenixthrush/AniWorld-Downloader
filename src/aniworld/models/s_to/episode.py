@@ -328,7 +328,7 @@ class SerienstreamEpisode:
                         "Englisch" if audio_name == Audio.ENGLISH.value else "Deutsch"
                     )
                     result = solve_sto_modal(
-                        self.url,
+                        sto_rewrite(self.url),
                         self.selected_provider,
                         language_label,
                         redirect_url=self.redirect_url,
