@@ -44,21 +44,25 @@ from .http import response_text, sto_get, sto_host, sto_rewrite
 class Audio(Enum):
     """
     Available audio language options (serienstream.to only):
-        - GERMAN:  German dub
-        - ENGLISH: English dub
+        - GERMAN:   German dub
+        - ENGLISH:  English dub
+        - JAPANESE: Japanese audio (German Sub)
     """
 
     GERMAN = "German"
     ENGLISH = "English"
+    JAPANESE = "Japanese"
 
 
 class Subtitles(Enum):
     """
     Available subtitle options (serienstream.to only):
-        - NONE: no subtitles
+        - NONE:   no subtitles
+        - GERMAN: German subtitles (German Sub)
     """
 
     NONE = "None"
+    GERMAN = "German"
 
 
 class SerienstreamEpisode:
@@ -316,17 +320,18 @@ class SerienstreamEpisode:
             if is_sto_host(url):
                 audio, _ = self._normalize_language(self.selected_language)
                 audio_name = getattr(audio, "value", audio)
+                language_label, language_id = {
+                    Audio.ENGLISH.value: ("Englisch", "2"),
+                    Audio.JAPANESE.value: ("Ger-Sub", "3"),
+                }.get(audio_name, ("Deutsch", "1"))
                 if is_player_bridge(resp.text):
                     url = wait_for_player(
                         sto_rewrite(self.url),
                         self.selected_provider,
-                        f"{audio_name} Dub",
-                        "1" if audio_name == Audio.GERMAN.value else "2",
+                        "German Sub" if language_id == "3" else f"{audio_name} Dub",
+                        language_id,
                     )
                 else:
-                    language_label = (
-                        "Englisch" if audio_name == Audio.ENGLISH.value else "Deutsch"
-                    )
                     result = solve_sto_modal(
                         self.url,
                         self.selected_provider,
@@ -454,16 +459,20 @@ class SerienstreamEpisode:
             dict[(Audio, Subtitles)][provider_name]
         """
 
-        audio_by_label = {"Deutsch": Audio.GERMAN, "Englisch": Audio.ENGLISH}
+        language_by_label = {
+            "Deutsch": (Audio.GERMAN, Subtitles.NONE),
+            "Englisch": (Audio.ENGLISH, Subtitles.NONE),
+            "Ger-Sub": (Audio.JAPANESE, Subtitles.GERMAN),
+        }
         provider_data = {}
         buttons = player_buttons(self._html)
         host = self.__html_host or sto_host()
         for button in buttons:
-            audio = audio_by_label.get(button.get("data-language-label"))
-            if audio is None:
+            language = language_by_label.get(button.get("data-language-label"))
+            if language is None:
                 continue
             path = button["data-play-url"]
-            providers = provider_data.setdefault((audio, Subtitles.NONE), {})
+            providers = provider_data.setdefault(language, {})
             providers[button["data-provider-name"]] = f"https://{host}{path}"
 
         return provider_data
@@ -478,8 +487,10 @@ class SerienstreamEpisode:
             return (Audio.GERMAN, Subtitles.NONE)
         if language in ["English Dub", "English", "Englisch"]:
             return (Audio.ENGLISH, Subtitles.NONE)
+        if language in ["German Sub", "Ger-Sub"]:
+            return (Audio.JAPANESE, Subtitles.GERMAN)
         raise ValueError(
-            f"Only 'Deutsch'/'German Dub' and 'Englisch'/'English Dub' are supported for serienstream.to (got: {language})"
+            f"Only 'Deutsch'/'German Dub', 'Englisch'/'English Dub' and 'Ger-Sub'/'German Sub' are supported for serienstream.to (got: {language})"
         )
 
     def provider_link(self, language=None, provider=None):

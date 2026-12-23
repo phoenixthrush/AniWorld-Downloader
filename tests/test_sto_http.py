@@ -139,6 +139,8 @@ def test_empty_response_falls_back_to_next_domain():
         ("English Dub", "Englisch", "English Dub", "2"),
         ((SharedAudio.GERMAN, SharedSubtitles.NONE), "Deutsch", "German Dub", "1"),
         ((SharedAudio.ENGLISH, SharedSubtitles.NONE), "Englisch", "English Dub", "2"),
+        ("German Sub", "Ger-Sub", "German Sub", "3"),
+        ((SharedAudio.JAPANESE, SharedSubtitles.GERMAN), "Ger-Sub", "German Sub", "3"),
     ],
 )
 def test_browser_redirect_on_another_site_mirror_uses_episode_page(
@@ -185,6 +187,7 @@ def test_browser_redirect_on_another_site_mirror_uses_episode_page(
         ("German Dub", "Deutsch"),
         ("English Dub", "Englisch"),
         ((SharedAudio.ENGLISH, SharedSubtitles.NONE), "Englisch"),
+        ("German Sub", "Ger-Sub"),
     ],
 )
 def test_modal_fallback_receives_selected_dub(monkeypatch, language, label):
@@ -226,6 +229,34 @@ def test_provider_links_use_attributes_from_the_same_button(monkeypatch):
     assert (
         episode.provider_link("German Dub", "Doodstream") == f"{base}/r?t=german&view=1"
     )
+
+
+def test_ger_sub_button_is_german_sub(monkeypatch):
+    from aniworld.web import media
+
+    base = f"https://{STO_DOMAINS[0]}"
+    html = """
+        <button data-play-url="/r?t=english" data-provider-name="VOE"
+                data-language-label="Englisch" data-language-id="2"></button>
+        <button data-play-url="/r?t=sub" data-provider-name="VOE"
+                data-language-label="Ger-Sub" data-language-id="3"></button>
+        <button data-play-url="/r?t=german" data-provider-name="VOE"
+                data-language-label="Deutsch" data-language-id="1"></button>
+    """
+    monkeypatch.setattr(sto_episode, "sto_get", FakeSession([(html, 200)]).get)
+    episode = sto_episode.SerienstreamEpisode(f"{base}/serie/from/staffel-1/episode-1")
+
+    assert episode.provider_link("German Sub", "VOE") == f"{base}/r?t=sub"
+    assert episode.provider_link("Ger-Sub", "VOE") == f"{base}/r?t=sub"
+    assert episode._normalize_language("German Sub") == (
+        sto_episode.Audio.JAPANESE,
+        sto_episode.Subtitles.GERMAN,
+    )
+    assert media.language_labels(episode.provider_data) == [
+        "German Dub",
+        "German Sub",
+        "English Dub",
+    ]
 
 
 @pytest.mark.parametrize(

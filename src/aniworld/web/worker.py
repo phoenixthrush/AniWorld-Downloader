@@ -11,9 +11,13 @@ import time
 from ..logger import get_logger
 from ..providers import normalize_url, resolve_provider
 from . import db, paths, webhook
-from .media import mangafire_format
+from .media import BADGE_ORDER, mangafire_format, provider_map
+from .settings_store import english_sub_disabled
 
 logger = get_logger(__name__)
+
+# Queue language that downloads every language an episode offers
+ALL_LANGUAGES = "All Languages"
 
 _started = False
 _start_lock = threading.Lock()
@@ -153,41 +157,128 @@ def _captcha_hint(provider, error):
     return None
 
 
-def _process(item):
-    """Download every episode of a queue item. Returns its final status."""
+def _download(queue_id, index, url, extra, item, selected_path, errors, language=None):
+    """Download one episode of a queue item. Returns True when it worked."""
     from ..playwright import captcha
 
+    provider = None
+    try:
+        db.update_queue_progress(queue_id, index, url)
+        provider, episode = _build_episode(url, extra, item, selected_path)
+        # Tells the captcha module to stream its browser into this queue item
+        captcha._local.queue_id = queue_id
+        try:
+            episode.download()
+        finally:
+            captcha._local.queue_id = None
+        return True
+    except Exception as exc:
+        captcha._local.queue_id = None
+        # A force cancel kills the download on purpose. Whatever it raised
+        # on the way down is the cancel, not a failure worth showing.
+        if db.cancel_flags(queue_id)[1]:
+            logger.info("Download of %s stopped by force cancel", url)
+        else:
+            logger.error("Download failed for %s: %s", url, exc)
+            failure = {"url": url, "error": str(exc)}
+            if language:
+                failure["language"] = language
+            page_url = _captcha_hint(provider, exc)
+            if page_url:
+                failure["captcha_url"] = page_url(url)
+            errors.append(failure)
+            db.update_queue_errors(queue_id, errors)
+        return False
+
+
+def _download_all_languages(queue_id, index, url, extra, item, errors):
+    """Download an episode once per language it offers. Returns how many worked."""
+    try:
+        db.update_queue_progress(queue_id, index, url)
+        # MegaKino and Filmo need a language they carry just to be built
+        provider, episode = _build_episode(
+            url, extra, dict(item, language="German Dub"), None
+        )
+        no_english_sub = english_sub_disabled()
+        probes = {None: episode}
+        if provider.name == "BurningSeries":
+            # One page per language, and provider_data only reads its own page
+            probes = {
+                language: _build_episode(
+                    url, extra, dict(item, language=language), None
+                )[1]
+                for language in BADGE_ORDER
+                if not (no_english_sub and language == "English Sub")
+            }
+        offered = {}
+        failures = []
+        for language, probe in probes.items():
+            try:
+                offered.update(
+                    provider_map(
+                        getattr(probe, "provider_data", None),
+                        drop_english_sub=no_english_sub,
+                    )
+                )
+            except Exception as exc:
+                if language is None:
+                    raise
+                logger.warning("%s probe failed for %s: %s", language, url, exc)
+                failures.append({"url": url, "error": str(exc), "language": language})
+        if failures and not db.cancel_flags(queue_id)[1]:
+            errors.extend(failures)
+            db.update_queue_errors(queue_id, errors)
+        # Dubs first: in a shared file a later Dub only adds its audio, so a Sub
+        # downloaded first would leave no video without burned-in subtitles
+        languages = sorted(offered, key=lambda language: language.endswith(" Sub"))
+        if not languages and not failures:
+            raise ValueError("No downloadable languages found")
+    except Exception as exc:
+        if db.cancel_flags(queue_id)[1]:
+            logger.info("Download of %s stopped by force cancel", url)
+            return 0
+        logger.error("Download failed for %s: %s", url, exc)
+        errors.append({"url": url, "error": str(exc)})
+        db.update_queue_errors(queue_id, errors)
+        return 0
+
+    downloaded = 0
+    for language in languages:
+        # A plain cancel still lets the whole episode finish, a force cancel does not
+        if db.cancel_flags(queue_id)[1]:
+            break
+        # A fresh episode per language, so no cached path or stream carries over
+        downloaded += _download(
+            queue_id,
+            index,
+            url,
+            extra,
+            dict(item, language=language),
+            paths.target_path(language, item.get("custom_path_id")),
+            errors,
+            language,
+        )
+    return downloaded
+
+
+def _process(item):
+    """Download every episode of a queue item. Returns its final status."""
     queue_id = item["id"]
     entries = json.loads(item["episodes"])
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     errors = []
+    downloaded = 0
 
     for index, entry in enumerate(entries):
         url, extra = _episode_request(entry)
-        provider = None
-        try:
-            db.update_queue_progress(queue_id, index, url)
-            provider, episode = _build_episode(url, extra, item, selected_path)
-            # Tells the captcha module to stream its browser into this queue item
-            captcha._local.queue_id = queue_id
-            try:
-                episode.download()
-            finally:
-                captcha._local.queue_id = None
-        except Exception as exc:
-            captcha._local.queue_id = None
-            # A force cancel kills the download on purpose. Whatever it raised
-            # on the way down is the cancel, not a failure worth showing.
-            if db.cancel_flags(queue_id)[1]:
-                logger.info("Download of %s stopped by force cancel", url)
-            else:
-                logger.error("Download failed for %s: %s", url, exc)
-                failure = {"url": url, "error": str(exc)}
-                page_url = _captcha_hint(provider, exc)
-                if page_url:
-                    failure["captcha_url"] = page_url(url)
-                errors.append(failure)
-                db.update_queue_errors(queue_id, errors)
+        if item["language"] == ALL_LANGUAGES:
+            downloaded += _download_all_languages(
+                queue_id, index, url, extra, item, errors
+            )
+        else:
+            downloaded += _download(
+                queue_id, index, url, extra, item, selected_path, errors
+            )
 
         cancelled, forced = db.cancel_flags(queue_id)
         if cancelled:
@@ -208,7 +299,7 @@ def _process(item):
             return status
 
     db.update_queue_progress(queue_id, len(entries), "")
-    status = "failed" if errors and len(errors) == len(entries) else "completed"
+    status = "failed" if errors and not downloaded else "completed"
     db.set_queue_status(queue_id, status)
 
     if status == "completed" and item.get("source") == "discord":

@@ -128,12 +128,12 @@ def test_episode_languages_are_read_from_season_rows():
 @pytest.mark.parametrize(
     ("dub_flags", "expected"),
     [
-        ("", ()),
-        ('<i class="svg-flag-german"></i>', ("German Dub",)),
-        ('<i class="svg-flag-english"></i>', ("English Dub",)),
+        ("", ("German Sub",)),
+        ('<i class="svg-flag-german"></i>', ("German Dub", "German Sub")),
+        ('<i class="svg-flag-english"></i>', ("German Sub", "English Dub")),
     ],
 )
-def test_subtitle_flag_does_not_advertise_an_english_dub(dub_flags, expected):
+def test_subtitle_flag_is_german_sub_not_an_english_dub(dub_flags, expected):
     season = SerienstreamSeason("https://serienstream.to/serie/fairy-tail/staffel-8")
     season._SerienstreamSeason__html = f"""
         <tr class="episode-row">
@@ -151,3 +151,15 @@ def test_subtitle_flag_does_not_advertise_an_english_dub(dub_flags, expected):
     """
 
     assert season.episode_languages == {1: expected}
+
+
+def test_unknown_flags_keep_an_empty_language_row():
+    season = SerienstreamSeason("https://serienstream.to/serie/from/staffel-1")
+    season._SerienstreamSeason__html = """
+        <tr class="episode-row">
+          <td><a href="/serie/from/staffel-1/episode-1">Episode 1</a></td>
+          <td><i class="svg-flag-japanese"></i></td>
+        </tr>
+    """
+
+    assert season.episode_languages == {1: ()}

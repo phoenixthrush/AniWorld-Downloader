@@ -23,7 +23,7 @@ def _site_config(client):
     ("site", "languages"),
     [
         ("aniworld", ["German Dub", "English Sub", "German Sub", "English Dub"]),
-        ("sto", ["German Dub", "English Dub"]),
+        ("sto", ["German Dub", "German Sub", "English Dub"]),
         ("megakino", ["German Dub"]),
     ],
 )

@@ -198,10 +198,13 @@ class SerienstreamSeason:
             flags = set(re.findall(r"\bsvg-flag-[\w-]+", row.lower()))
             if "svg-flag-german" in flags:
                 labels.append("German Dub")
+            # Japanese audio with German subtitles (player button "Ger-Sub")
+            if "svg-flag-english-german" in flags:
+                labels.append("German Sub")
             if "svg-flag-english" in flags:
                 labels.append("English Dub")
-            # Subtitle-only rows have flags, but no supported dub. Keep them
-            # empty so the UI does not borrow another episode's languages.
+            # Rows with only unknown flags keep an empty tuple so the UI does
+            # not borrow another episode's languages.
             if flags:
                 languages[int(match.group(1))] = tuple(labels)
         return languages

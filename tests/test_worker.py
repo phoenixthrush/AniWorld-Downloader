@@ -343,6 +343,263 @@ def test_a_custom_path_deleted_while_queued_falls_back(
 
 
 # ---------------------------------------------------------------------------
+# All languages
+# ---------------------------------------------------------------------------
+def offering(*keys):
+    """AniWorld-style provider data with VOE for each LANG_KEY_MAP key."""
+    from aniworld.config import LANG_KEY_MAP
+    from aniworld.models.common.common import ProviderData
+
+    return ProviderData({LANG_KEY_MAP[key]: {"VOE": "https://voe/x"} for key in keys})
+
+
+@pytest.fixture
+def run_all_languages(monkeypatch):
+    """Process an "All Languages" item. Returns the downloads that were tried."""
+
+    def factory(queue_id, provider_data, fail=(), on_download=None):
+        tried = Calls()
+
+        def build(url, extra, item, selected_path):
+            def download():
+                tried.append((url, item["language"], selected_path))
+                if on_download:
+                    on_download(item["language"])
+                if item["language"] in fail:
+                    raise RuntimeError(f"{item['language']} broke")
+
+            episode = FakeEpisode(url)
+            episode.provider_data = provider_data
+            episode.download = download
+            return FakeProvider(), episode
+
+        monkeypatch.setattr(worker, "_build_episode", build)
+        tried.status = worker._process(db.get_queue_item(queue_id))
+        return tried
+
+    return factory
+
+
+def test_all_languages_downloads_every_offered_language(
+    queue_item, run_all_languages, monkeypatch, downloads
+):
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
+    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+    db.set_queue_status(queue_id, "running")
+    tried = run_all_languages(queue_id, offering("1", "3", "2"))
+
+    assert tried == [
+        ("https://x/ep1", "German Dub", str(downloads / "german-dub")),
+        ("https://x/ep1", "German Sub", str(downloads / "german-sub")),
+        ("https://x/ep1", "English Sub", str(downloads / "english-sub")),
+    ]
+    item = db.get_queue_item(queue_id)
+    assert item["status"] == "completed"
+    assert item["current_episode"] == 1
+    assert item["errors"] == "[]"
+
+
+def test_all_languages_shares_one_file_without_separation(
+    queue_item, run_all_languages
+):
+    """The downloader then muxes each language into the same file."""
+    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+    db.set_queue_status(queue_id, "running")
+    tried = run_all_languages(queue_id, offering("1", "4"))
+    assert [(language, path) for _, language, path in tried] == [
+        ("German Dub", None),
+        ("English Dub", None),
+    ]
+
+
+def test_all_languages_downloads_dubs_before_subs(queue_item, run_all_languages):
+    """A shared file then gets its video from a Dub, not a burned-in Sub."""
+    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+    db.set_queue_status(queue_id, "running")
+    tried = run_all_languages(queue_id, offering("3", "2", "4"))
+    assert [language for _, language, _ in tried] == [
+        "English Dub",
+        "German Sub",
+        "English Sub",
+    ]
+
+
+@pytest.fixture
+def run_burning_series(monkeypatch, queue_item):
+    """Process an "All Languages" item whose pages each hold one language."""
+    from aniworld.config import INVERSE_LANG_LABELS, LANG_KEY_MAP
+
+    class BurningSeries:
+        name = "BurningSeries"
+
+    def factory(offered, fail=()):
+        probed, tried = [], []
+
+        class Episode(FakeEpisode):
+            def __init__(self, url, language):
+                super().__init__(url)
+                self.language = language
+
+            @property
+            def provider_data(self):
+                probed.append(self.language)
+                if self.language in fail:
+                    raise RuntimeError(f"no {self.language} page")
+                if self.language not in offered:
+                    return {}
+                key = INVERSE_LANG_LABELS[self.language]
+                return {LANG_KEY_MAP[key]: {"VOE": "https://voe/x"}}
+
+            def download(self):
+                tried.append(self.language)
+
+        monkeypatch.setattr(
+            worker,
+            "_build_episode",
+            lambda url, extra, item, selected_path: (
+                BurningSeries(),
+                Episode(url, item["language"]),
+            ),
+        )
+        queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+        db.set_queue_status(queue_id, "running")
+        status = worker._process(db.get_queue_item(queue_id))
+        errors = json.loads(db.get_queue_item(queue_id)["errors"])
+        return status, probed, tried, errors
+
+    return factory
+
+
+def test_burning_series_is_probed_once_per_language(run_burning_series):
+    """Its provider data only holds the language the episode was built with."""
+    status, probed, tried, errors = run_burning_series(
+        ["German Dub", "German Sub", "English Sub"]
+    )
+    assert status == "completed"
+    assert probed == ["German Dub", "German Sub", "English Dub", "English Sub"]
+    assert tried == ["German Dub", "German Sub", "English Sub"]
+    assert errors == []
+
+
+def test_burning_series_skips_the_english_sub_probe_when_disabled(
+    run_burning_series, monkeypatch
+):
+    monkeypatch.setenv("ANIWORLD_DISABLE_ENGLISH_SUB", "1")
+    _, probed, _, _ = run_burning_series(["German Dub", "English Sub"])
+    assert probed == ["German Dub", "German Sub", "English Dub"]
+
+
+def test_a_failed_burning_series_probe_is_recorded_and_keeps_the_rest(
+    run_burning_series,
+):
+    status, _, tried, errors = run_burning_series(
+        ["German Dub", "English Dub"], fail=["German Dub"]
+    )
+    assert status == "completed"
+    assert tried == ["English Dub"]
+    assert errors == [
+        {
+            "url": "https://x/ep1",
+            "error": "no German Dub page",
+            "language": "German Dub",
+        }
+    ]
+
+
+def test_burning_series_fails_when_every_probe_fails(run_burning_series):
+    labels = ["German Dub", "German Sub", "English Dub", "English Sub"]
+    status, _, tried, errors = run_burning_series(labels, fail=labels)
+    assert status == "failed"
+    assert tried == []
+    assert [error["language"] for error in errors] == labels
+
+
+def test_all_languages_leaves_english_sub_out_when_disabled(
+    queue_item, run_all_languages, monkeypatch
+):
+    monkeypatch.setenv("ANIWORLD_DISABLE_ENGLISH_SUB", "1")
+    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+    db.set_queue_status(queue_id, "running")
+    tried = run_all_languages(queue_id, offering("1", "2"))
+    assert [language for _, language, _ in tried] == ["German Dub"]
+
+
+def test_all_languages_records_which_language_failed(queue_item, run_all_languages):
+    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+    db.set_queue_status(queue_id, "running")
+    tried = run_all_languages(queue_id, offering("1", "3"), fail=("German Sub",))
+
+    assert tried.status == "completed", "the German Dub still arrived"
+    errors = json.loads(db.get_queue_item(queue_id)["errors"])
+    assert errors == [
+        {"url": "https://x/ep1", "error": "German Sub broke", "language": "German Sub"}
+    ]
+
+
+def test_all_languages_fails_only_when_nothing_arrived(queue_item, run_all_languages):
+    queue_id = queue_item(
+        episodes=["https://x/ep1", "https://x/ep2"], language=worker.ALL_LANGUAGES
+    )
+    db.set_queue_status(queue_id, "running")
+    tried = run_all_languages(
+        queue_id, offering("1", "3"), fail=("German Dub", "German Sub")
+    )
+
+    assert len(tried) == 4
+    assert tried.status == "failed"
+    assert len(json.loads(db.get_queue_item(queue_id)["errors"])) == 4
+
+
+def test_all_languages_without_any_language_is_an_error(queue_item, run_all_languages):
+    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+    db.set_queue_status(queue_id, "running")
+    tried = run_all_languages(queue_id, None)
+
+    assert tried == []
+    assert tried.status == "failed"
+    errors = json.loads(db.get_queue_item(queue_id)["errors"])
+    assert errors == [
+        {"url": "https://x/ep1", "error": "No downloadable languages found"}
+    ]
+
+
+def test_all_languages_stops_at_a_force_cancel(queue_item, run_all_languages):
+    queue_id = queue_item(
+        episodes=["https://x/ep1", "https://x/ep2"], language=worker.ALL_LANGUAGES
+    )
+    db.set_queue_status(queue_id, "running")
+
+    def force(language):
+        db.cancel_queue_item(queue_id, force=True)
+        raise RuntimeError("ffmpeg killed")
+
+    tried = run_all_languages(queue_id, offering("1", "3"), on_download=force)
+
+    assert [language for _, language, _ in tried] == ["German Dub"]
+    assert tried.status == "cancelled"
+    item = db.get_queue_item(queue_id)
+    assert item["current_episode"] == 0
+    assert item["errors"] == "[]"
+
+
+def test_a_plain_cancel_lets_every_language_of_the_episode_finish(
+    queue_item, run_all_languages
+):
+    queue_id = queue_item(
+        episodes=["https://x/ep1", "https://x/ep2"], language=worker.ALL_LANGUAGES
+    )
+    db.set_queue_status(queue_id, "running")
+    db.cancel_queue_item(queue_id)
+    tried = run_all_languages(queue_id, offering("1", "3"))
+
+    assert [(url, language) for url, language, _ in tried] == [
+        ("https://x/ep1", "German Dub"),
+        ("https://x/ep1", "German Sub"),
+    ]
+    assert tried.status == "cancelled"
+
+
+# ---------------------------------------------------------------------------
 # Discord notifications
 # ---------------------------------------------------------------------------
 def test_a_discord_request_is_announced_when_it_finishes(queue_item, run_worker):

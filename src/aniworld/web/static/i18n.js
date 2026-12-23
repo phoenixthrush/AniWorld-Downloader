@@ -38,6 +38,7 @@
       "index.select_all": "Alle auswählen",
       "index.language": "Sprache",
       "index.provider": "Anbieter",
+      "index.all_languages": "Alle verfügbaren Sprachen herunterladen",
       "index.format": "Format",
       "index.volume": "Band",
       "index.manga_format_hint":
@@ -423,7 +424,7 @@
       "settings.api_example_queue": "Warteschlange lesen",
       "settings.api_example_download": "Download starten",
       "settings.api_example_hint":
-        'Die Episoden-URLs kommen von /api/episodes, und /api/providers zeigt dir, welche Hoster die gewünschte Sprache haben. Mit "custom_path_id" landet der Download in einem deiner eigenen Pfade.'
+        'Die Episoden-URLs kommen von /api/episodes, und /api/providers zeigt dir, welche Hoster die gewünschte Sprache haben. Mit "custom_path_id" landet der Download in einem deiner eigenen Pfade. Mit "All Languages" als Sprache lädt er jede Sprache, die eine Episode anbietet.'
     }
   };
 
