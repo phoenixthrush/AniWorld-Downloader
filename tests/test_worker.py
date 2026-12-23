@@ -424,55 +424,94 @@ def test_all_languages_downloads_dubs_before_subs(queue_item, run_all_languages)
     ]
 
 
-def test_burning_series_is_probed_once_per_dub(queue_item, monkeypatch):
-    """Its provider data only holds the dub the episode was built with."""
-    from aniworld.config import LANG_KEY_MAP
+@pytest.fixture
+def run_burning_series(monkeypatch, queue_item):
+    """Process an "All Languages" item whose pages each hold one language."""
+    from aniworld.config import INVERSE_LANG_LABELS, LANG_KEY_MAP
 
     class BurningSeries:
         name = "BurningSeries"
 
-    tried = []
+    def factory(offered, fail=()):
+        probed, tried = [], []
 
-    def build(url, extra, item, selected_path):
-        episode = FakeEpisode(url)
-        key = "4" if item["language"] == "English Dub" else "1"
-        episode.provider_data = {LANG_KEY_MAP[key]: {"VOE": "https://voe/x"}}
-        episode.download = lambda: tried.append(item["language"])
-        return BurningSeries(), episode
+        class Episode(FakeEpisode):
+            def __init__(self, url, language):
+                super().__init__(url)
+                self.language = language
 
-    monkeypatch.setattr(worker, "_build_episode", build)
-    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
-    db.set_queue_status(queue_id, "running")
-    assert worker._process(db.get_queue_item(queue_id)) == "completed"
-    assert tried == ["German Dub", "English Dub"]
+            @property
+            def provider_data(self):
+                probed.append(self.language)
+                if self.language in fail:
+                    raise RuntimeError(f"no {self.language} page")
+                if self.language not in offered:
+                    return {}
+                key = INVERSE_LANG_LABELS[self.language]
+                return {LANG_KEY_MAP[key]: {"VOE": "https://voe/x"}}
+
+            def download(self):
+                tried.append(self.language)
+
+        monkeypatch.setattr(
+            worker,
+            "_build_episode",
+            lambda url, extra, item, selected_path: (
+                BurningSeries(),
+                Episode(url, item["language"]),
+            ),
+        )
+        queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
+        db.set_queue_status(queue_id, "running")
+        status = worker._process(db.get_queue_item(queue_id))
+        errors = json.loads(db.get_queue_item(queue_id)["errors"])
+        return status, probed, tried, errors
+
+    return factory
 
 
-def test_a_failed_burning_series_probe_keeps_the_other_dub(queue_item, monkeypatch):
-    from aniworld.config import LANG_KEY_MAP
+def test_burning_series_is_probed_once_per_language(run_burning_series):
+    """Its provider data only holds the language the episode was built with."""
+    status, probed, tried, errors = run_burning_series(
+        ["German Dub", "German Sub", "English Sub"]
+    )
+    assert status == "completed"
+    assert probed == ["German Dub", "German Sub", "English Dub", "English Sub"]
+    assert tried == ["German Dub", "German Sub", "English Sub"]
+    assert errors == []
 
-    class BurningSeries:
-        name = "BurningSeries"
 
-    class NoGermanPage(FakeEpisode):
-        @property
-        def provider_data(self):
-            raise RuntimeError("no /de page")
+def test_burning_series_skips_the_english_sub_probe_when_disabled(
+    run_burning_series, monkeypatch
+):
+    monkeypatch.setenv("ANIWORLD_DISABLE_ENGLISH_SUB", "1")
+    _, probed, _, _ = run_burning_series(["German Dub", "English Sub"])
+    assert probed == ["German Dub", "German Sub", "English Dub"]
 
-    tried = []
 
-    def build(url, extra, item, selected_path):
-        if item["language"] == "German Dub":
-            return BurningSeries(), NoGermanPage(url)
-        episode = FakeEpisode(url)
-        episode.provider_data = {LANG_KEY_MAP["4"]: {"VOE": "https://voe/x"}}
-        episode.download = lambda: tried.append(item["language"])
-        return BurningSeries(), episode
-
-    monkeypatch.setattr(worker, "_build_episode", build)
-    queue_id = queue_item(episodes=["https://x/ep1"], language=worker.ALL_LANGUAGES)
-    db.set_queue_status(queue_id, "running")
-    assert worker._process(db.get_queue_item(queue_id)) == "completed"
+def test_a_failed_burning_series_probe_is_recorded_and_keeps_the_rest(
+    run_burning_series,
+):
+    status, _, tried, errors = run_burning_series(
+        ["German Dub", "English Dub"], fail=["German Dub"]
+    )
+    assert status == "completed"
     assert tried == ["English Dub"]
+    assert errors == [
+        {
+            "url": "https://x/ep1",
+            "error": "no German Dub page",
+            "language": "German Dub",
+        }
+    ]
+
+
+def test_burning_series_fails_when_every_probe_fails(run_burning_series):
+    labels = ["German Dub", "German Sub", "English Dub", "English Sub"]
+    status, _, tried, errors = run_burning_series(labels, fail=labels)
+    assert status == "failed"
+    assert tried == []
+    assert [error["language"] for error in errors] == labels
 
 
 def test_all_languages_leaves_english_sub_out_when_disabled(

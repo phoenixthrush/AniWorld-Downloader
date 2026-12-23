@@ -18,7 +18,7 @@ from ..media import WORKING_PROVIDERS
 
 bp = Blueprint("pages", __name__)
 
-# Language options per site. AniWorld and SerienStream are the only ones with subs.
+# Language options per site.
 STO_LANGUAGES = {"1": "German Dub", "3": "German Sub", "2": "English Dub"}
 MEGAKINO_LANGUAGES = {"1": "German Dub"}
 
