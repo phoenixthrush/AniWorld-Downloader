@@ -543,7 +543,7 @@ SERIENSTREAM_EPISODE_PATTERN = re.compile(
 )
 
 MEGAKINO_SERIES_PATTERN = re.compile(
-    r"^https?://(?:www\.)?megakino[\w-]*\.[^/]+/(?:action|films|serials)/[^?#]+(?:\.html)?/?(?:#mkep=\d+)?$",
+    r"^https?://(?:www\.)?megakino[\w-]*\.[^/]+/[\w-]+/\d+-[^/?#]+\.html/?(?:#mkep=\d+)?$",
     re.IGNORECASE,
 )
 

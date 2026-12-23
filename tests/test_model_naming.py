@@ -27,11 +27,11 @@ def model(request, monkeypatch, tmp_path):
 
 def test_default_series_template(model, tmp_path):
     episode, season, _ = model
-    expected = (
-        tmp_path / "Example (2024)" / f"Season {season}" / f"Example S{season}E003.mkv"
-    )
+    # MegaKino's year changes from season to season, so it is left out.
+    show = "Example" if isinstance(episode, MegaKinoEpisode) else "Example (2024)"
+    expected = tmp_path / show / f"Season {season}" / f"Example S{season}E003.mkv"
     assert episode._episode_path == expected
-    assert episode._base_folder == tmp_path / "Example (2024)"
+    assert episode._base_folder == tmp_path / show
     assert episode._folder_path == expected.parent
     assert episode._file_name == expected.stem
     assert episode._file_extension == "mkv"
@@ -52,7 +52,7 @@ def test_full_template_and_sanitization(model, tmp_path, monkeypatch, style):
         tmp_path
         / "Example Test"
         / "German Dub"
-        / "2024"
+        / ("" if isinstance(episode, MegaKinoEpisode) else "2024")
         / f"Season {season}"
         / f"Example Test S{season}E003 1080p.mp4"
     )

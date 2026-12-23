@@ -4,7 +4,10 @@ import pytest
 
 from aniworld.config import Audio, Subtitles
 from aniworld.extractors import provider_functions
+from aniworld.models.common import common
 from aniworld.models.megakino import MegaKinoEpisode
+from aniworld.providers import resolve_provider
+from aniworld.web.views import api_media
 
 
 @pytest.fixture(params=["movie", "series"])
@@ -102,3 +105,188 @@ def test_gxplayer_stream_url_uses_m3u8_extension(monkeypatch):
     assert url == (
         "https://watch.gxplayer.xyz/m3u8/3/abc123/master.m3u8?s=1&id=11407&cache=1"
     )
+
+
+@pytest.mark.parametrize(
+    "url, valid",
+    [
+        ("https://megakino.example/films/205-deadpool.html", True),
+        ("https://megakino.example/serials/1421-breaking-bad-staffel-5.html", True),
+        ("https://megakino.example/drama/1424-breaking-bad-staffel-2.html", True),
+        ("https://megakino.example/science-fiction/9-x.html#mkep=3", True),
+        ("https://megakino.example/drama/", False),
+        ("https://megakino.example/drama/page/2/", False),
+        ("https://megakino.example/films/rss.xml", False),
+        ("https://megakino.example/index.php?do=feedback", False),
+    ],
+)
+def test_title_urls_match_under_any_genre_path(url, valid):
+    from aniworld.providers import resolve_provider
+
+    assert MegaKinoEpisode.is_valid_megakino_series_url(url) is valid
+    if valid:
+        assert resolve_provider(url).name == "MegaKino"
+
+
+def test_serial_metadata_skips_empty_spans_and_the_site_category(monkeypatch):
+    # Serial pages print an empty directors span right before the actors.
+    html = """
+        <div class="pmovie__genres" itemprop="genre">Serien / Drama</div>
+        <span itemprop="directors"></span>
+        <span itemprop="actors"><a href="/xfsearch/cast/Bryan%20Cranston/">Bryan Cranston</a>, <a href="/xfsearch/cast/Aaron%20Paul/">Aaron Paul</a></span>
+        <span itemprop="productionCompany"></span>
+    """
+    monkeypatch.setattr(MegaKinoEpisode, "_html", property(lambda self: html))
+    episode = MegaKinoEpisode("https://megakino.example/drama/1424-breaking-bad.html")
+
+    assert episode.directors is None
+    assert episode.actors == ["Bryan Cranston", "Aaron Paul"]
+    assert episode.producer is None
+    assert episode.genres == ["Drama"]
+
+
+def test_web_seasons_list_serials_under_genre_paths(monkeypatch):
+    html = """
+        <select class="se-select"><option value="ep1">Episode 1</option></select>
+        <select class="mr-select" id="ep1">
+            <option value="https://voe.sx/e/first">VOE</option>
+        </select>
+    """
+    monkeypatch.setattr(MegaKinoEpisode, "_html", property(lambda self: html))
+    url = "https://megakino.example/drama/1424-breaking-bad-staffel-2.html"
+
+    assert api_media._single_page_seasons(resolve_provider(url), url) == [
+        {"url": url, "season_number": 2, "episode_count": 1, "are_movies": False}
+    ]
+
+
+def serial(monkeypatch, title, url="https://megakino.example/serials/1-x.html"):
+    html = f"""<meta itemprop="name" content="{title}">
+        <span itemprop="dateCreated"><a href="/year">2023</a></span>
+        <select class="se-select"><option value="ep1">Episode 1</option></select>"""
+    monkeypatch.setattr(MegaKinoEpisode, "_html", property(lambda self: html))
+    return url
+
+
+@pytest.mark.parametrize(
+    "title, slug, show, season",
+    [
+        ("Hijack - 2 Staffel", "1-x", "Hijack", 2),
+        ("Hijack - Staffel 1", "1-x", "Hijack", 1),
+        ("Das Sommerhaus der Stars - Staffel 09", "1-x", "Das Sommerhaus der Stars", 9),
+        ("The Night Agent - Straffel 1", "1-x", "The Night Agent", 1),
+        ("Stranger Things - 5 Stafffel", "1-x", "Stranger Things", 5),
+        ("Killing Grounds - 1 Stafel", "1-x", "Killing Grounds", 1),
+        ("Severance", "5218-severance-staffel-2", "Severance", 2),
+        ("The Runarounds", "5680-the-runarounds", "The Runarounds", 1),
+        ("Area 51", "77-area-51", "Area 51", 1),
+    ],
+)
+def test_seasons_of_a_show_share_one_folder(
+    monkeypatch, tmp_path, title, slug, show, season
+):
+    url = serial(monkeypatch, title, f"https://megakino.example/serials/{slug}.html")
+    episode = MegaKinoEpisode(f"{url}#mkep=1", selected_path=str(tmp_path))
+    assert episode._episode_path == (
+        tmp_path / show / f"Season {season:02d}" / f"{show} S{season:02d}E001.mkv"
+    )
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "Hijack - 2 Staffel (2023)/Season 01/Hijack - 2 Staffel S01E001.mkv",
+        "Hijack - 2 Staffel/Hijack - 2 Staffel - E01.mkv",
+    ],
+)
+def test_seasons_downloaded_under_the_old_name_are_found(monkeypatch, tmp_path, old):
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    path = tmp_path / old
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path == path
+
+
+def test_an_old_download_is_found_with_a_resolution_in_the_name(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "{title} ({year})/Season {season}/{title} S{season}E{episode} {resolution}.mkv",
+    )
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    name = "Hijack - 2 Staffel"
+    path = tmp_path / f"{name} (2023)" / "Season 01" / f"{name} S01E001 1080p.mkv"
+    path.parent.mkdir(parents=True)
+    path.touch()
+    episode = MegaKinoEpisode(url, selected_path=str(tmp_path))
+    monkeypatch.setattr(common, "_read_container_resolution", lambda _: "1080p")
+    common._prepare_resolution_naming(episode)
+    assert episode._episode_path == path
+
+
+@pytest.mark.parametrize(
+    "template, first, third",
+    [
+        (
+            "{title}/{title} E{episode}.mkv",
+            "Reacher - 1 Staffel/Reacher - 1 Staffel E001.mkv",
+            "Reacher - 3 Staffel/Reacher - 3 Staffel E001.mkv",
+        ),
+        (
+            "{title}/{season:>3} E{episode}.mkv",
+            "Reacher/01 E001.mkv",
+            "Reacher/03 E001.mkv",
+        ),
+        (
+            "%title%/S%season%E%episode%.mkv",
+            "Reacher/S01E001.mkv",
+            "Reacher/S03E001.mkv",
+        ),
+    ],
+)
+def test_seasons_never_share_a_path(monkeypatch, tmp_path, template, first, third):
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", template)
+    url = serial(monkeypatch, "Reacher - 1 Staffel")
+    path = MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path
+    assert path == tmp_path / first
+    path.parent.mkdir(parents=True)
+    path.touch()
+    serial(monkeypatch, "Reacher - 3 Staffel")
+    path = MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path
+    assert path == tmp_path / third
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "Hijack - 2 Staffel (2023)/Hijack - 2 Staffel E001.mkv",
+        "Hijack - 2 Staffel/Hijack - 2 Staffel - E01.mkv",
+    ],
+)
+def test_old_downloads_are_found_without_a_season_in_the_template(
+    monkeypatch, tmp_path, old
+):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE", "{title} ({year})/{title} E{episode}.mkv"
+    )
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    path = tmp_path / old
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path == path
+
+
+def test_season_one_is_not_taken_for_a_later_season(monkeypatch, tmp_path):
+    url = "https://megakino.example/drama/5218-severance-staffel-2.html"
+    serial(monkeypatch, "Severance")
+    monkeypatch.setattr(MegaKinoEpisode, "release_year", None)
+    first = tmp_path / "Severance" / "Season 01" / "Severance S01E001.mkv"
+    first.parent.mkdir(parents=True)
+    first.touch()
+    episode = MegaKinoEpisode(url, selected_path=str(tmp_path))
+    assert episode._episode_path.name == "Severance S02E001.mkv"
+
+
+def test_web_seasons_show_the_season_number(monkeypatch):
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    seasons = api_media._single_page_seasons(resolve_provider(url), url)
+    assert [(s["season_number"], s["episode_count"]) for s in seasons] == [(2, 1)]

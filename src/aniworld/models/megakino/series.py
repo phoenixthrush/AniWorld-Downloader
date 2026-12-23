@@ -65,6 +65,11 @@ except ImportError:
     from aniworld.models.common.paths import resolve_download_path
     from aniworld.models.common.provider_map import host_to_provider
 
+# "Hijack - 2 Staffel" and "Hijack - Staffel 1", also misspelled as "Straffel",
+# "Stafel" or "Stafffel".
+_SEASON_SUFFIX = re.compile(
+    r"\s*[-–]?\s*(?:\bstr?af+el\s*(\d+)|\b(\d+)\.?\s*str?af+el)\s*$", re.IGNORECASE
+)
 MEGAKINO_DOMAIN_SOURCE = "https://raw.githubusercontent.com/Yezun-hikari/new-domain-check/refs/heads/main/monitors/megakino/domain.txt"
 
 
@@ -395,7 +400,7 @@ class MegaKinoEpisode:
 
     def __extract_links_from_span(self, itemprop: str):
         match = re.search(
-            rf'<span\s+itemprop=["\']{itemprop}["\']\s*>(.+?)</span>',
+            rf'<span\s+itemprop=["\']{itemprop}["\']\s*>(.*?)</span>',
             self._html,
             re.DOTALL,
         )
@@ -458,7 +463,9 @@ class MegaKinoEpisode:
 
         genres = [genre.strip() for genre in match.group(1).split("/")]
         self.__genres = [
-            genre for genre in genres if genre and genre.lower() != "filme"
+            genre
+            for genre in genres
+            if genre and genre.lower() not in ("filme", "serien")
         ]
 
     def __extract_country(self):
@@ -522,7 +529,7 @@ class MegaKinoEpisode:
 
     def __extract_producer(self):
         match = re.search(
-            r'<span\s+itemprop=["\']productionCompany["\']\s*>(.+?)</span>',
+            r'<span\s+itemprop=["\']productionCompany["\']\s*>(.*?)</span>',
             self._html,
             re.DOTALL,
         )
@@ -530,7 +537,7 @@ class MegaKinoEpisode:
             self.__producer = None
             return
 
-        self.__producer = re.sub(r"\s+", " ", match.group(1)).strip()
+        self.__producer = re.sub(r"\s+", " ", match.group(1)).strip() or None
 
     def __extract_age_rating(self):
         match = re.search(
@@ -696,6 +703,15 @@ class MegaKinoEpisode:
     def is_series(self):
         """True when the page is a serial (per-episode player selects)."""
         return bool(self.series_episodes)
+
+    @property
+    def season_number(self):
+        """The season of a serial page, which the site only names in its title."""
+        slug = urlparse(self.url).path.rpartition("/")[2].removesuffix(".html")
+        for text in (self.title_cleaned or "", slug.replace("-", " ")):
+            if match := _SEASON_SUFFIX.search(text):
+                return int(match[1] or match[2])
+        return 1
 
     @property
     def series_episodes(self):
@@ -1031,40 +1047,64 @@ class MegaKinoEpisode:
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            path = template_path(
-                self.selected_path,
-                template,
-                {
-                    "title": self.title_cleaned,
-                    "year": self.release_year,
-                    "imdbid": "",
-                    "season": "01" if self.is_series else "",
-                    "episode": f"{(self.__episode_index or 1):03d}"
-                    if self.is_series
-                    else "",
-                    "language": self.selected_language,
-                    "resolution": getattr(self, "_resolution", "unknown"),
-                },
-                is_series=self.is_series,
-                movie_folder=movie_folder_enabled(),
-            )
-            extension = path.suffix.lstrip(".")
-            if self.is_series:
-                legacy = (
-                    self._legacy_base_folder
-                    / f"{self.title_cleaned} - E{self.__episode_index or 1:02d}.{extension}"
-                )
-            else:
-                legacy = (
-                    self._legacy_base_folder
-                    / f"{self.title_cleaned} ({self.release_year}).{extension}"
-                )
+            path = self.__new_path
             # Keep old downloads in place; new downloads use the full template.
-            self.__episode_path = (
-                path if path.exists() or not legacy.exists() else legacy
+            self.__episode_path = next(
+                (file for file in (path, *self._legacy_episode_paths) if file.exists()),
+                path,
             )
         return self.__episode_path
+
+    @property
+    def __new_path(self):
+        if not self.is_series:
+            return self.__template_path(self.title_cleaned, self.release_year, "")
+        # The year is left out: the site gives the year of the season, of the
+        # show or none, which would split a show into several folders.
+        return self.__show_path(self.season_number)
+
+    def __show_path(self, season):
+        template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+        if not re.search(r"\{season\b|%season%", template):
+            # Only the page's own title and year keep the seasons apart then.
+            return self.__template_path(self.title_cleaned, self.release_year, "")
+        show = _SEASON_SUFFIX.sub("", self.title_cleaned or "")
+        return self.__template_path(show, "", f"{season:02d}")
+
+    @property
+    def _legacy_episode_paths(self):
+        """Where older versions saved this video."""
+        folder = self._legacy_base_folder
+        extension = self.__new_path.suffix
+        if not self.is_series:
+            return [folder / f"{self.title_cleaned} ({self.release_year}){extension}"]
+        number = self.__episode_index or 1
+        paths = [folder / f"{self.title_cleaned} - E{number:02d}{extension}"]
+        # Every season used to be its own show with a season 01. Without a season
+        # or year in its name that is the path of the real season 1.
+        old = self.__template_path(self.title_cleaned, self.release_year, "01")
+        if self.season_number == 1 or old != self.__show_path(1):
+            paths.insert(0, old)
+        return paths
+
+    def __template_path(self, title, year, season):
+        return template_path(
+            self.selected_path,
+            os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE),
+            {
+                "title": title,
+                "year": year,
+                "imdbid": "",
+                "season": season,
+                "episode": f"{(self.__episode_index or 1):03d}"
+                if self.is_series
+                else "",
+                "language": self.selected_language,
+                "resolution": getattr(self, "_resolution", "unknown"),
+            },
+            is_series=self.is_series,
+            movie_folder=movie_folder_enabled(),
+        )
 
     @property
     def is_downloaded(self):
