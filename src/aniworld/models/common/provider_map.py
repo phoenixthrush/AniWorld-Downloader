@@ -14,10 +14,12 @@ from ...extractors import provider_functions
 _ALIASES = (
     ("voe", "VOE"),
     ("gupload.xyz", "Gupload"),
+    ("gupload.site", "Gupload"),
     ("dood", "Doodstream"),
     ("vidmoly", "Vidmoly"),
     ("vidoza", "Vidoza"),
     ("vidara", "Vidara"),
+    ("odysseusa.cc", "Vidara"),
     ("vixeo", "Vixeo"),
     ("vixstream.app", "Vixeo"),
     ("filemoon", "Filemoon"),
