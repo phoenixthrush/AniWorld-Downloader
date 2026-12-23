@@ -304,6 +304,7 @@ class BurningSeriesEpisode(_BSLanguageMixin):
         self.__selected_language = None
         self.__selected_provider = None
 
+        self.__html = None
         self.__provider_data = None
         self.__redirect_url = None
         self.__provider_url = None
@@ -372,7 +373,7 @@ class BurningSeriesEpisode(_BSLanguageMixin):
     def selected_language(self, value):
         self.__selected_language_param = value
         self.__selected_language = None
-        self.__provider_data = None
+        self.__html = self.__provider_data = None
         self.__redirect_url = self.__provider_url = None
         self.__is_downloaded = None
 
@@ -395,6 +396,23 @@ class BurningSeriesEpisode(_BSLanguageMixin):
         return f"/serie/{self.__slug}/{self.__season_number}/{self.__epslug}/{lang}"
 
     @property
+    def _html(self):
+        if self.__html is None:
+            self.__html = bs_get_with_fallback(self._episode_page_path())
+        return self.__html
+
+    @property
+    def language_labels(self):
+        """Languages in the page's selector, all known ones when it is missing."""
+        select = re.search(
+            r'<select class="series-language">(.*?)</select>', self._html, re.DOTALL
+        )
+        codes = re.findall(r'value="([a-z]+)"', select.group(1)) if select else []
+        return [label for label, code in _BS_LANGS.items() if code in codes] or list(
+            _BS_LANGS
+        )
+
+    @property
     def provider_data(self):
         if self.__provider_data is None:
             self.__provider_data = self.__extract_provider_data()
@@ -402,14 +420,13 @@ class BurningSeriesEpisode(_BSLanguageMixin):
 
     def __extract_provider_data(self):
         path = self._episode_page_path()
-        html = bs_get_with_fallback(path)
         providers = {}
         # The page also links every other episode's hosters, and it serves
         # another language when the requested one is missing, so only take
         # links to this episode in this language.
         for href, name in re.findall(
             rf'href="((?:https?://{BS_HOST_PATTERN}/|/)?{re.escape(path.lstrip("/"))}/([^"/]+))"',
-            html,
+            self._html,
             re.IGNORECASE,
         ):
             provider = host_to_provider(name)

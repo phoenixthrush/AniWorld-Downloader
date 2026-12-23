@@ -546,6 +546,26 @@ def _mangafire_pages(provider, url, series_url):
     ]
 
 
+def _burningseries_provider_data(provider, url):
+    """A page only lists its own language's hosters, so read each offered one."""
+    provider_data = {}
+    offered = media.BADGE_ORDER
+    error = None
+    for language in media.BADGE_ORDER:
+        if language not in offered:
+            continue
+        try:
+            episode = provider.episode_cls(url=url, selected_language=language)
+            provider_data.update(episode.provider_data)
+            offered = episode.language_labels
+        except Exception as exc:
+            logger.warning("%s providers failed for %s: %s", language, url, exc)
+            error = exc
+    if error and not provider_data:
+        raise error
+    return provider_data
+
+
 def providers():
     url = _requested_url()
     if not url:
@@ -557,11 +577,16 @@ def providers():
         if provider.name == "MangaFire":
             return jsonify({"providers": {}})
 
-        episode = provider.episode_cls(url=url, **_build_kwargs(provider))
+        if provider.name == "BurningSeries":
+            provider_data = _burningseries_provider_data(provider, url)
+        else:
+            provider_data = provider.episode_cls(
+                url=url, **_build_kwargs(provider)
+            ).provider_data
         return jsonify(
             {
                 "providers": media.provider_map(
-                    episode.provider_data, drop_english_sub=english_sub_disabled()
+                    provider_data, drop_english_sub=english_sub_disabled()
                 )
             }
         )
