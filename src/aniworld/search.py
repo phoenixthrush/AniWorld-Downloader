@@ -97,12 +97,18 @@ def query(keyword):
     results = []
     # The plain search page only previews 6 shows; type=shows lists them all.
     for page in range(1, MAX_PAGES + 1):
-        response = GLOBAL_SESSION.get(
-            SEARCH_URL,
-            params={"term": keyword, "type": "shows", "page": page},
-            timeout=15,
-        )
-        response.raise_for_status()
+        try:
+            response = GLOBAL_SESSION.get(
+                SEARCH_URL,
+                params={"term": keyword, "type": "shows", "page": page},
+                timeout=15,
+            )
+            response.raise_for_status()
+        except Exception as e:
+            if page == 1:
+                raise
+            logger.error(f"Failed to fetch AniWorld search page {page}: {e}")
+            break
         results.extend(
             {**item, "link": item["url"].removeprefix(HOME_URL)}
             for item in _parse_aniworld_cards(response.text)

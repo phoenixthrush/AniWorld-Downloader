@@ -299,6 +299,27 @@ def test_search_follows_the_pager_until_it_stops_linking_forward(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("failing_page", [1, 2])
+def test_search_keeps_its_hits_when_a_later_page_fails(monkeypatch, failing_page):
+    class Response:
+        text = _search_card("a") + '<a class="pager-btn" href="?page=2" rel="next">'
+
+        def raise_for_status(self):
+            return None
+
+    def get(url, params=None, **kwargs):
+        if params["page"] == failing_page:
+            raise ConnectionError("offline")
+        return Response()
+
+    monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
+    if failing_page == 1:
+        with pytest.raises(ConnectionError):
+            search.query("dragon")
+    else:
+        assert [item["link"] for item in search.query("dragon")] == ["/anime/stream/a"]
+
+
 # ---------------------------------------------------------------------------
 # Genre list and popular shelf after the redesign
 # ---------------------------------------------------------------------------
