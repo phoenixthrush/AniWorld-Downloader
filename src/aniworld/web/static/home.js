@@ -612,11 +612,11 @@
     if (isMangaFire(seriesUrl)) openSeries(seriesUrl);
   });
 
-  // Only meaningful for aniworld titles, that is all Auto-Sync looks at
+  // Only meaningful for aniworld and S.to titles, that is all Auto-Sync looks at
   async function loadAutosyncExclusion(url) {
     if (!autosyncRow) return;
     autosyncRow.hidden = true;
-    if (!window.AUTOSYNC_ENABLED || !url.includes("aniworld.to/")) return;
+    if (!window.AUTOSYNC_ENABLED || !/aniworld\.to\/|\/\/(www\.)?(s\.to|serienstream\.\w+)\//.test(url)) return;
     try {
       const data = await apiFetch(
         `/api/autosync/excluded?url=${encodeURIComponent(url)}`
