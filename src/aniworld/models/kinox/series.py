@@ -10,7 +10,6 @@ import html as html_lib
 import json
 import os
 import re
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from ...config import (
@@ -30,7 +29,7 @@ from ..common.extraction import (
     resolve_stream_url,
 )
 from ..common.http import get_html, get_session
-from ..common.naming import naming_extension
+from ..common.naming import format_path, movie_path, reuse_existing, title_folder
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 
@@ -216,7 +215,6 @@ class KinoxEpisode(_KinoxLanguageMixin):
         self.__base_folder = None
         self.__folder_path = None
         self.__file_name = None
-        self.__file_extension = None
         self.__episode_path = None
         self.__is_downloaded = None
 
@@ -366,58 +364,57 @@ class KinoxEpisode(_KinoxLanguageMixin):
 
     # ---- filesystem ---------------------------------------------------------
     @property
-    def _movie_basename(self):
-        year = getattr(self.series, "release_year", "") or ""
-        base = self.series.title_cleaned or "Movie"
-        return f"{base} ({year})" if year else base
+    def naming_kind(self):
+        return "movie" if self.is_movie else "series"
 
     @property
     def _base_folder(self):
         if self.__base_folder is None:
-            if self.is_movie and not movie_folder_enabled():
-                self.__base_folder = Path(self.selected_path)
-            elif self.is_movie:
-                self.__base_folder = Path(self.selected_path) / self._movie_basename
-            else:
-                self.__base_folder = (
-                    Path(self.selected_path) / self.series.title_cleaned
-                )
+            self.__base_folder = title_folder(self.selected_path, self._episode_path)
         return self.__base_folder
 
     @property
     def _folder_path(self):
         if self.__folder_path is None:
-            if self.is_movie:
-                self.__folder_path = self._base_folder
-            else:
-                self.__folder_path = (
-                    self._base_folder / f"Season {self.season_number:02d}"
-                )
+            self.__folder_path = self._episode_path.parent
         return self.__folder_path
 
     @property
     def _file_name(self):
         if self.__file_name is None:
-            if self.is_movie:
-                self.__file_name = self._movie_basename
-            else:
-                self.__file_name = (
-                    f"{self.series.title_cleaned} "
-                    f"S{self.season_number:02d}E{self.episode_number:02d}"
-                )
+            self.__file_name = self._episode_path.stem
         return self.__file_name
 
     @property
     def _file_extension(self):
-        if self.__file_extension is None:
-            self.__file_extension = naming_extension()
-        return self.__file_extension
+        return self._episode_path.suffix.lstrip(".")
 
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            self.__episode_path = (
-                self._folder_path / f"{self._file_name}.{self._file_extension}"
+            title = self.series.title_cleaned
+            values = {
+                "title": title,
+                "year": getattr(self.series, "release_year", ""),
+                "imdbid": "",
+                "language": self.selected_language,
+                "resolution": getattr(self, "_resolution", "unknown"),
+            }
+            if self.is_movie:
+                self.__episode_path = movie_path(
+                    self.selected_path,
+                    {**values, "title": title or "Movie"},
+                    folders=movie_folder_enabled(),
+                )
+                return self.__episode_path
+            season = f"{self.season_number:02d}"
+            values["season"] = season
+            values["episode"] = f"{self.episode_number:03d}"
+            path = format_path(self.selected_path, "series", values)
+            self.__episode_path = reuse_existing(
+                self.selected_path,
+                path,
+                f"{title}/Season {season}/{title} S{season}E{self.episode_number:02d}{path.suffix}",
             )
         return self.__episode_path
 

@@ -22,7 +22,6 @@ from ...config import (
     INVERSE_LANG_LABELS,
     LANG_CODE_MAP,
     LANG_KEY_MAP,
-    NAMING_TEMPLATE,
     PROVIDER_HEADERS_D,
     PROVIDER_HEADERS_W,
     Audio,
@@ -47,8 +46,10 @@ def clean_title(title: str) -> str:
     return FORBIDDEN_CHARS.sub("", title).strip()
 
 
-def _naming_template_uses_resolution():
-    template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+def _naming_template_uses_resolution(item):
+    from .naming import naming_kind, naming_template
+
+    template = naming_template(naming_kind(item))
     return "{resolution}" in template or "%resolution%" in template
 
 
@@ -92,7 +93,7 @@ def _set_naming_resolution(self, resolution):
 
 def _prepare_resolution_naming(self):
     """Start with unknown, or reuse a matching previously downloaded file."""
-    if not _naming_template_uses_resolution():
+    if not _naming_template_uses_resolution(self):
         return
     _set_naming_resolution(self, "unknown")
     if self._episode_path.exists():
@@ -125,7 +126,7 @@ def _prepare_resolution_naming(self):
 
 def _finalize_resolution_naming(self):
     """Rename a finished local container using its unambiguous resolution."""
-    if not _naming_template_uses_resolution():
+    if not _naming_template_uses_resolution(self):
         return
     old_path = self._episode_path
     variant = None
@@ -183,7 +184,7 @@ def _progress_file_name(self):
     """Hide post-processed resolution metadata from the live progress label."""
     name = self._file_name or ""
     resolution = str(getattr(self, "_resolution", "") or "")
-    if not _naming_template_uses_resolution() or not resolution:
+    if not _naming_template_uses_resolution(self) or not resolution:
         return name
     index = name.rfind(resolution)
     if index < 0:

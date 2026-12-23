@@ -13,7 +13,7 @@ from aniworld.common import common
 from aniworld.env import merge_env, persist_env_values
 from aniworld.models.common import check_downloaded, hls
 from aniworld.models.common import common as model_common
-from aniworld.models.common.naming import template_path
+from aniworld.models.common.naming import format_path
 
 anime4k = importlib.import_module("aniworld.anime4k.anime4k")
 
@@ -91,15 +91,11 @@ def test_download_check_expands_file_argument(explicit_path, monkeypatch):
 
 
 @pytest.mark.parametrize("root_name", ["", "download files"])
-def test_template_path_expands_root_only(explicit_path, root_name):
+def test_format_path_expands_root_only(explicit_path, monkeypatch, root_name):
     root_arg, root = explicit_path(root_name)
+    monkeypatch.setenv("ANIWORLD_SERIES_NAMING_TEMPLATE", "{title}/{title}.mkv")
 
-    path = template_path(
-        root_arg,
-        "{title}/{title}.mkv",
-        {"title": "Example~Title"},
-        is_series=True,
-    )
+    path = format_path(root_arg, "series", {"title": "Example~Title"})
 
     assert path.resolve() == root / "Example~Title" / "Example~Title.mkv"
     assert path.is_absolute() == root_arg.expanduser().is_absolute()

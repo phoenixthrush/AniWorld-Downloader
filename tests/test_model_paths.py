@@ -153,6 +153,11 @@ def test_changing_selected_root_updates_complete_video_path(
         "ANIWORLD_NAMING_TEMPLATE",
         f"{quote}{{title}}/Season {{season}}/{{title}} S{{season}}E{{episode}}.{extension}{quote}",
     )
+    # The old single template names series only; movies have their own.
+    monkeypatch.setenv(
+        "ANIWORLD_MOVIE_NAMING_TEMPLATE",
+        f"{quote}{{title}}/{{title}} ({{year}}).{extension}{quote}",
+    )
     episode = cls(url, selected_path="~/First")
     old_path = episode._episode_path
     relative = old_path.relative_to(home / "First")
@@ -169,27 +174,180 @@ def test_changing_selected_root_updates_complete_video_path(
     assert episode.is_downloaded["exists"] is False
 
 
+@pytest.mark.parametrize("cls,url", MODELS[10:12], ids=["FilmPalast", "Filmo"])
+@pytest.mark.parametrize(
+    "env,year,expected",
+    [
+        ({}, 2016, "Your Name (2016)/Your Name (2016).mkv"),
+        ({}, None, "Your Name/Your Name.mkv"),
+        ({"ANIWORLD_MOVIE_FOLDER": "0"}, 2016, "Your Name (2016).mkv"),
+        (
+            {"ANIWORLD_MOVIE_NAMING_TEMPLATE": "Movies/{title} [{language}].mp4"},
+            2016,
+            "Movies/Your Name [German Dub].mp4",
+        ),
+        # the series template no longer decides a movie's extension
+        (
+            {"ANIWORLD_NAMING_TEMPLATE": "{title}.mp4"},
+            2016,
+            "Your Name (2016)/Your Name (2016).mkv",
+        ),
+    ],
+)
+def test_movie_sites_use_the_movie_template(
+    cls, url, home, monkeypatch, env, year, expected
+):
+    monkeypatch.setattr(cls, "title_cleaned", "Your Name", raising=False)
+    monkeypatch.setattr(cls, "release_year", year, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    episode = cls(url, selected_path="~/M", selected_language="German Dub")
+    path = home / "M" / expected
+    assert episode.naming_kind == "movie"
+    assert episode._episode_path == path
+    assert episode._file_name == path.stem
+    assert episode._file_extension == path.suffix[1:]
+    assert episode._folder_path == path.parent
+    folders = Path(expected).parts[:-1]
+    assert episode._base_folder == home / "M" / Path(*folders[:1])
+
+
 @pytest.mark.parametrize(
     "kwargs,season,folder,name",
     [
-        ({}, 0, "Season 00", "Example S00E01"),
-        ({"season_number": 0}, 0, "Season 00", "Example S00E01"),
-        ({"season_number": 2}, 2, "Season 02", "Example S02E01"),
+        ({}, 0, "Season 00", "Example S00E001"),
+        ({"season_number": 0}, 0, "Season 00", "Example S00E001"),
+        ({"season_number": 2}, 2, "Season 02", "Example S02E001"),
     ],
 )
 def test_burningseries_season_zero_is_not_season_one(
     home, monkeypatch, kwargs, season, folder, name
 ):
-    series = SimpleNamespace(title_cleaned="Example")
+    series = SimpleNamespace(title_cleaned="Example", release_year="")
     monkeypatch.setattr(
         BurningSeriesEpisode, "series", property(lambda self: series), raising=False
     )
-    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title}.mkv")
     episode = BurningSeriesEpisode(
         "https://bs.to/serie/example/0/1-example/de", selected_path="~/M", **kwargs
     )
     assert episode.season_number == season
     assert episode._episode_path == home / "M" / "Example" / folder / f"{name}.mkv"
+    assert episode._base_folder == home / "M" / "Example"
+
+
+def test_burningseries_series_template_names_episode(home, monkeypatch):
+    series = SimpleNamespace(title_cleaned="Example", release_year="2010")
+    monkeypatch.setattr(
+        BurningSeriesEpisode, "series", property(lambda self: series), raising=False
+    )
+    episode = BurningSeriesEpisode(
+        "https://bs.to/serie/example/2/7-example/de", selected_path="~/M"
+    )
+    folder = home / "M" / "Example (2010)"
+    assert episode._episode_path == folder / "Season 02" / "Example S02E007.mkv"
+    assert episode._base_folder == folder
+    assert episode._folder_path == folder / "Season 02"
+    assert episode._file_name == "Example S02E007"
+    assert episode._file_extension == "mkv"
+
+
+@pytest.mark.parametrize(
+    "url,year,folder_setting,expected",
+    [
+        (
+            "https://kinox.to/Stream/Example.html?s=2&e=7",
+            "2019",
+            None,
+            "Example (2019)/Season 02/Example S02E007.mkv",
+        ),
+        (
+            "https://kinox.to/Stream/Example.html?s=1&e=3",
+            "",
+            None,
+            "Example/Season 01/Example S01E003.mkv",
+        ),
+        (
+            "https://kinox.to/Stream/Example.html",
+            "2019",
+            None,
+            "Example (2019)/Example (2019).mkv",
+        ),
+        ("https://kinox.to/Stream/Example.html", "", None, "Example/Example.mkv"),
+        ("https://kinox.to/Stream/Example.html", "2019", "0", "Example (2019).mkv"),
+    ],
+)
+def test_kinox_paths_follow_naming_templates(
+    home, monkeypatch, url, year, folder_setting, expected
+):
+    series = SimpleNamespace(title_cleaned="Example", release_year=year)
+    monkeypatch.setattr(
+        KinoxEpisode, "series", property(lambda self: series), raising=False
+    )
+    if folder_setting is not None:
+        monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", folder_setting)
+    episode = KinoxEpisode(url, selected_path="~/M")
+    assert episode.naming_kind == ("movie" if episode.is_movie else "series")
+    assert episode._episode_path == home / "M" / expected
+    parts = Path(expected).parts
+    assert episode._base_folder == home / "M" / (parts[0] if len(parts) > 1 else "")
+
+
+@pytest.mark.parametrize("separated", ["0", "1"])
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize(
+    "cls,url",
+    [
+        (KinoxEpisode, "https://kinox.to/Stream/Ex.html?s=1&e={}"),
+        (BurningSeriesEpisode, "https://bs.to/serie/ex/1/{}-ex/de"),
+    ],
+)
+def test_title_only_downloads_of_older_versions_are_reused(
+    home, monkeypatch, cls, url, custom, separated
+):
+    from aniworld.web import db, media, paths
+
+    series = SimpleNamespace(title_cleaned="Ex", release_year="2019")
+    monkeypatch.setattr(cls, "series", property(lambda self: series), raising=False)
+    monkeypatch.setattr("ffmpeg.probe", lambda _: {"streams": []})
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", separated)
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(home / "Default"))
+    path_id = db.add_custom_path("Extra", str(home / "Extra")) if custom else None
+    target = paths.target_path("German Dub", path_id) or str(home / "Default")
+
+    old = Path(target) / "Ex" / "Season 01" / "Ex S01E03.mkv"
+    old.parent.mkdir(parents=True)
+    old.touch()
+    episode = cls(url.format(3), selected_path=target)
+    assert episode._episode_path == old
+    assert episode._base_folder == Path(target) / "Ex"
+    assert episode.is_downloaded["exists"] is True
+    assert media.downloaded_episodes(series) == {(1, 3)}
+
+    following = cls(url.format(4), selected_path=target)
+    new = Path(target) / "Ex (2019)" / "Season 01" / "Ex S01E004.mkv"
+    assert following._episode_path == new
+
+
+@pytest.mark.parametrize("folder", ["0", "1"])
+@pytest.mark.parametrize("name", ["Saiki K.", "Foo  Bar"])
+@pytest.mark.parametrize(
+    "cls,url",
+    [MODELS[8], MODELS[10], MODELS[11]],
+    ids=["Kinox", "FilmPalast", "Filmo"],
+)
+def test_movies_named_by_older_versions_are_reused(
+    home, monkeypatch, cls, url, name, folder
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", folder)
+    series = SimpleNamespace(title_cleaned=name, release_year="")
+    monkeypatch.setattr(cls, "series", property(lambda self: series), raising=False)
+    monkeypatch.setattr(cls, "title_cleaned", name, raising=False)
+    monkeypatch.setattr(cls, "release_year", None, raising=False)
+    root = home / "M"
+    old = (root / name if folder == "1" else root) / f"{name}.mkv"
+    old.parent.mkdir(parents=True)
+    old.touch()
+    assert cls(url, selected_path=root)._episode_path == old
 
 
 def test_relative_cli_output_stays_beneath_working_directory(model, home, monkeypatch):
@@ -360,7 +518,12 @@ def test_mangafire_series_uses_shared_configured_root(home, monkeypatch):
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", "~/Manga")
     series = MangaFireToSeries("https://mangafire.to/title/z9w-velvet-kisss")
     monkeypatch.setattr(MangaFireToSeries, "title", "Velvet Kiss")
-    chapter = SimpleNamespace(folder_name="Chapter 1", download=Mock())
+    chapter = MangaFireToChapter(
+        "https://mangafire.to/title/z9w-velvet-kisss/chapter/1",
+        series=series,
+        chapter_number=1,
+    )
+    monkeypatch.setattr(chapter, "download", Mock())
     destination = series.download(chapters=[chapter])
     assert destination == home / "Manga" / "Velvet Kiss"
     chapter.download.assert_called_once_with(

@@ -121,11 +121,14 @@ def test_the_second_video_is_no_longer_taken_for_the_first(hanime):
     assert first._episode_path != second._episode_path
 
 
-def test_the_folder_still_uses_the_franchise(hanime):
+def test_the_folder_still_uses_the_franchise(hanime, tmp_path):
     first, second = hanime(COLLIDING)
 
+    folder = tmp_path / "Tonari no Kanojo" / "Season 01"
+    assert first._episode_path == folder / "Tonari no Kanojo S01E001.mkv"
+    assert second._episode_path == folder / "Yogoreta Kanojo S01E001.mkv"
     for episode in (first, second):
-        assert "Tonari no Kanojo" in str(episode._base_folder)
+        assert episode._base_folder == tmp_path / "Tonari no Kanojo"
 
 
 def test_an_ordinary_franchise_keeps_the_names_it_had(hanime):

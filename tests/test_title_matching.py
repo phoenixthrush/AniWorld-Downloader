@@ -467,3 +467,33 @@ def test_every_provider_decodes_entities_in_its_title_path():
         if read(_with_html(cls, markup, "title", "slug")) != "A'B":
             still_escaped.append(cls.__name__)
     assert not still_escaped, f"titles still HTML escaped: {still_escaped}"
+
+
+@pytest.mark.parametrize(
+    "title", ["The Disastrous Life of Saiki K.", "Wait...", "Very long title " * 12]
+)
+@pytest.mark.parametrize("year", ["2016", ""])
+def test_the_folder_a_download_creates_is_matched(tmp_path, monkeypatch, title, year):
+    """The badge and Auto-Sync both have to recognise the downloader's folder."""
+    from aniworld.models.common.naming import format_path
+
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
+    values = {"title": title, "year": year, "season": "01", "episode": "003"}
+    file = format_path(tmp_path, "series", values)
+    file.parent.mkdir(parents=True)
+    file.touch()
+    assert media.downloaded_episodes(Series(title)) == {(1, 3)}
+
+    monkeypatch.setattr(
+        autosync,
+        "fetch_new_episodes",
+        lambda: [
+            {
+                "title": title,
+                "url": "https://aniworld.to/anime/stream/x/staffel-1/episode-4",
+                "languages": ["german"],
+            }
+        ],
+    )
+    folders = [found["folder"] for found in autosync.find_candidates()]
+    assert folders == [file.parent.parent]

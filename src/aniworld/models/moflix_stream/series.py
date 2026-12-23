@@ -4,7 +4,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from ...config import (
-    NAMING_TEMPLATE,
     Audio,
     Subtitles,
     build_provider_attempt_order,
@@ -15,7 +14,7 @@ from ..common.common import download as episode_download
 from ..common.common import syncplay as episode_syncplay
 from ..common.common import watch as episode_watch
 from ..common.extraction import resolve_stream_url
-from ..common.naming import template_path
+from ..common.naming import format_path, old_template_paths, reuse_existing
 from ..common.paths import resolve_download_path
 from ..common.provider_map import host_to_provider
 from .http import MoflixError, normalize_url, parse_csrf_token, parse_json
@@ -356,6 +355,10 @@ class MoflixEpisode:
         return self.__base_folder
 
     @property
+    def naming_kind(self):
+        return "series" if self.is_series else "movie"
+
+    @property
     def _base_folder(self):
         root = Path(self.selected_path)
         relative = self._episode_path.relative_to(root)
@@ -376,21 +379,20 @@ class MoflixEpisode:
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            path = template_path(
+            values = {
+                "title": self.title_cleaned,
+                "year": self.release_year,
+                "imdbid": "",
+                "season": f"{self.season_number:02d}" if self.is_series else "",
+                "episode": f"{self.episode_number:03d}" if self.is_series else "",
+                "language": self.selected_language,
+                "resolution": getattr(self, "_resolution", "unknown"),
+            }
+            path = format_path(
                 self.selected_path,
-                template,
-                {
-                    "title": self.title_cleaned,
-                    "year": self.release_year,
-                    "imdbid": "",
-                    "season": f"{self.season_number:02d}" if self.is_series else "",
-                    "episode": f"{self.episode_number:03d}" if self.is_series else "",
-                    "language": self.selected_language,
-                    "resolution": getattr(self, "_resolution", "unknown"),
-                },
-                is_series=self.is_series,
-                movie_folder=movie_folder_enabled(),
+                self.naming_kind,
+                values,
+                folders=self.is_series or movie_folder_enabled(),
             )
             extension = path.suffix.lstrip(".")
             if self.is_series:
@@ -404,8 +406,16 @@ class MoflixEpisode:
                     self._legacy_base_folder / f"{self._movie_basename}.{extension}"
                 )
             # Keep old downloads in place; new downloads use the full template.
-            self.__episode_path = (
-                path if path.exists() or not legacy.exists() else legacy
+            self.__episode_path = reuse_existing(
+                self.selected_path,
+                path,
+                *old_template_paths(
+                    self.selected_path,
+                    values,
+                    is_series=self.is_series,
+                    movie_folder=movie_folder_enabled(),
+                ),
+                legacy,
             )
         return self.__episode_path
 

@@ -252,7 +252,7 @@ class AniworldEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            self.__file_extension = naming_extension()
+            self.__file_extension = naming_extension("series")
         return self.__file_extension
 
     @property
