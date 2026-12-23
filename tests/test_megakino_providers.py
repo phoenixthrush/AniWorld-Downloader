@@ -223,6 +223,58 @@ def test_an_old_download_is_found_with_a_resolution_in_the_name(monkeypatch, tmp
     assert episode._episode_path == path
 
 
+@pytest.mark.parametrize(
+    "template, first, third",
+    [
+        (
+            "{title}/{title} E{episode}.mkv",
+            "Reacher - 1 Staffel/Reacher - 1 Staffel E001.mkv",
+            "Reacher - 3 Staffel/Reacher - 3 Staffel E001.mkv",
+        ),
+        (
+            "{title}/{season:>3} E{episode}.mkv",
+            "Reacher/01 E001.mkv",
+            "Reacher/03 E001.mkv",
+        ),
+        (
+            "%title%/S%season%E%episode%.mkv",
+            "Reacher/S01E001.mkv",
+            "Reacher/S03E001.mkv",
+        ),
+    ],
+)
+def test_seasons_never_share_a_path(monkeypatch, tmp_path, template, first, third):
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", template)
+    url = serial(monkeypatch, "Reacher - 1 Staffel")
+    path = MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path
+    assert path == tmp_path / first
+    path.parent.mkdir(parents=True)
+    path.touch()
+    serial(monkeypatch, "Reacher - 3 Staffel")
+    path = MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path
+    assert path == tmp_path / third
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "Hijack - 2 Staffel (2023)/Hijack - 2 Staffel E001.mkv",
+        "Hijack - 2 Staffel/Hijack - 2 Staffel - E01.mkv",
+    ],
+)
+def test_old_downloads_are_found_without_a_season_in_the_template(
+    monkeypatch, tmp_path, old
+):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE", "{title} ({year})/{title} E{episode}.mkv"
+    )
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    path = tmp_path / old
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path == path
+
+
 def test_season_one_is_not_taken_for_a_later_season(monkeypatch, tmp_path):
     url = "https://megakino.example/drama/5218-severance-staffel-2.html"
     serial(monkeypatch, "Severance")

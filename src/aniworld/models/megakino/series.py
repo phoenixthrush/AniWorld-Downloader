@@ -1064,6 +1064,10 @@ class MegaKinoEpisode:
         return self.__show_path(self.season_number)
 
     def __show_path(self, season):
+        template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
+        if not re.search(r"\{season\b|%season%", template):
+            # Only the page's own title and year keep the seasons apart then.
+            return self.__template_path(self.title_cleaned, self.release_year, "")
         show = _SEASON_SUFFIX.sub("", self.title_cleaned or "")
         return self.__template_path(show, "", f"{season:02d}")
 
