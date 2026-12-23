@@ -18,11 +18,21 @@ def fixture(name):
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
+def serve(monkeypatch, html):
+    """Answer every request with the given page."""
+
+    class Response:
+        text = html
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(search.GLOBAL_SESSION, "get", lambda *a, **k: Response())
+
+
 @pytest.fixture
 def genre_list_page(monkeypatch):
-    monkeypatch.setattr(
-        search, "_fetch_homepage", lambda: fixture("aniworld_genre_list.html")
-    )
+    serve(monkeypatch, fixture("aniworld_genre_list.html"))
 
 
 @pytest.fixture
@@ -52,10 +62,10 @@ def genre_page(monkeypatch):
 # ---------------------------------------------------------------------------
 # The genre list
 # ---------------------------------------------------------------------------
-def test_every_genre_is_read_off_the_homepage(genre_list_page):
+def test_every_genre_is_read_off_the_search_page(genre_list_page):
     genres = search.fetch_genres()
-    assert len(genres) == 11
-    assert genres[0] == {"name": "Action", "slug": "action"}
+    assert len(genres) == 31
+    assert genres[0] == {"name": "Abenteuer", "slug": "abenteuer"}
 
 
 def test_genre_names_are_unescaped(genre_list_page):
@@ -75,13 +85,17 @@ def test_umlauts_map_to_transliterated_slugs(genre_list_page):
     assert by_name["Komödie"] == "komodie"
 
 
-def test_a_homepage_that_cannot_be_fetched_has_no_genres(monkeypatch):
-    monkeypatch.setattr(search, "_fetch_homepage", lambda: None)
-    assert search.fetch_genres() == []
+def test_a_search_page_that_cannot_be_fetched_raises(monkeypatch):
+    def explode(*args, **kwargs):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(search.GLOBAL_SESSION, "get", explode)
+    with pytest.raises(OSError):
+        search.fetch_genres()
 
 
 def test_a_page_without_genres_has_no_static_fallback(monkeypatch):
-    monkeypatch.setattr(search, "_fetch_homepage", lambda: "<html>redesigned</html>")
+    serve(monkeypatch, "<html>redesigned</html>")
     assert search.fetch_genres() == []
 
 
@@ -247,3 +261,99 @@ def test_a_failed_feed_fetch_returns_nothing(monkeypatch):
 
     monkeypatch.setattr(search.GLOBAL_SESSION, "get", explode)
     assert search.fetch_new_episodes() is None
+
+
+# ---------------------------------------------------------------------------
+# Keyword search
+# ---------------------------------------------------------------------------
+def _search_card(slug):
+    return (
+        f'<a class="show-card" href="/anime/stream/{slug}">'
+        f'<img src="/public/img/{slug}.png" alt="{slug}"></a>'
+    )
+
+
+def test_search_follows_the_pager_until_it_stops_linking_forward(monkeypatch):
+    calls = []
+    pages = {
+        1: _search_card("a") + '<a class="pager-btn" href="?page=2" rel="next">',
+        2: _search_card("b"),
+    }
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+    def get(url, params=None, **kwargs):
+        calls.append(params)
+        response = Response()
+        response.text = pages[params["page"]]
+        return response
+
+    monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
+    results = search.query("dragon")
+    assert [item["link"] for item in results] == ["/anime/stream/a", "/anime/stream/b"]
+    assert calls == [
+        {"term": "dragon", "type": "shows", "page": 1},
+        {"term": "dragon", "type": "shows", "page": 2},
+    ]
+
+
+@pytest.mark.parametrize("failing_page", [1, 2])
+def test_search_keeps_its_hits_when_a_later_page_fails(monkeypatch, failing_page):
+    class Response:
+        text = _search_card("a") + '<a class="pager-btn" href="?page=2" rel="next">'
+
+        def raise_for_status(self):
+            return None
+
+    def get(url, params=None, **kwargs):
+        if params["page"] == failing_page:
+            raise ConnectionError("offline")
+        return Response()
+
+    monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
+    if failing_page == 1:
+        with pytest.raises(ConnectionError):
+            search.query("dragon")
+    else:
+        assert [item["link"] for item in search.query("dragon")] == ["/anime/stream/a"]
+
+
+# ---------------------------------------------------------------------------
+# Genre list and popular shelf after the redesign
+# ---------------------------------------------------------------------------
+def test_language_chips_are_not_genres(genre_list_page):
+    slugs = {genre["slug"] for genre in search.fetch_genres()}
+    assert {"mecha", "ecchi", "boys-love", "ubermassige-gewaltdarstellung"} <= slugs
+    assert not slugs & {"ger", "gersub", "engsub"}
+
+
+def _rank_pane(rank, slug):
+    return (
+        f'<div class="tab-pane" id="v2-rank-{rank}" role="tabpanel">'
+        f'<a class="v2-poster" href="/anime/stream/{slug}">'
+        f'<img src="/img/{slug}.png" alt="{slug}"></a></div>'
+    )
+
+
+def test_popular_animes_read_only_the_current_ranking(monkeypatch):
+    html = (
+        '<section aria-labelledby="v2-trending-title"><div class="tab-content">'
+        + _rank_pane("now", "a")
+        + _rank_pane("now-extra", "b")
+        + _rank_pane("today", "c")
+        + _rank_pane("week", "d")
+        + "</div></section>"
+        + '<section aria-labelledby="v2-new-title">'
+        + _rank_pane("x", "e")
+        + "</section>"
+    )
+    monkeypatch.setattr(search, "_fetch_homepage", lambda: html)
+    titles = [item["title"] for item in search.fetch_popular_animes()]
+    assert titles == ["a"]
+
+
+def test_popular_animes_without_the_ranking_are_empty(monkeypatch):
+    monkeypatch.setattr(search, "_fetch_homepage", lambda: "<html>redesigned</html>")
+    assert search.fetch_popular_animes() == []
