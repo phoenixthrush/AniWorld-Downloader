@@ -71,6 +71,57 @@ def test_a_slug_without_a_separator_is_an_episode():
     assert (episode.season_number, episode.episode_number) == (1, 10)
 
 
+@pytest.mark.parametrize(
+    "slug, title, show, season, number",
+    [
+        ("extant-s01e07e8", "Extant S01E07E8", "Extant", 1, 7),
+        ("extant-s01e09e10", "Extant S01E09E10", "Extant", 1, 9),
+        (
+            "under-the-dome-s03e01e02",
+            "Under the Dome S03E01E02",
+            "Under the Dome",
+            3,
+            1,
+        ),
+    ],
+)
+def test_a_double_episode_is_saved_as_its_first(
+    page, tmp_path, slug, title, show, season, number
+):
+    episode = FilmPalastEpisode(page(slug, title), selected_path=str(tmp_path))
+    assert (episode.season_number, episode.episode_number) == (season, number)
+    assert episode.series_title == show
+    assert episode._episode_path == (
+        tmp_path
+        / show
+        / f"Season {season:02d}"
+        / f"{show} S{season:02d}E{number:03d}.mkv"
+    )
+
+
+@pytest.mark.parametrize(
+    "title, show",
+    [
+        ("Extant S01E07E8", "Extant"),
+        ("Extant S01E07E", "Extant"),
+        ("Das Haus am See", "Das Haus am See"),
+    ],
+)
+def test_only_an_episode_marker_is_cut_from_a_title(title, show):
+    assert api_media.EPISODE_TITLE_SUFFIX.sub("", title) == show
+
+
+def test_web_lists_double_episodes(page):
+    slugs = [
+        f"extant-s01e{number}" for number in ("06", "07e8", "09e10", "11", "12", "13")
+    ]
+    url = page(slugs[0], "Extant S01E06", slugs)
+    episodes = api_media._single_page_episodes(resolve_provider(url), url)
+    assert [(e["episode_number"], e["url"].removeprefix(BASE)) for e in episodes] == [
+        (number, slug) for number, slug in zip((6, 7, 9, 11, 12, 13), slugs)
+    ]
+
+
 def test_web_lists_every_season_and_episode(page):
     url = page("arcane-s02e09", "Arcane S02E09", SLUGS)
     provider = resolve_provider(url)

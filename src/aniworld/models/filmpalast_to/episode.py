@@ -74,10 +74,10 @@ FILMPALAST_EPISODE_PATTERN = re.compile(r"^https?://(?:www\.)?filmpalast\.to/str
 ENGLISH_SLUG_SUFFIX = re.compile(r"-(?:english|englisch)$", re.IGNORECASE)
 YEAR_SLUG_SUFFIX = r"-(?:19|20)\d\d"
 # Every episode of a series has its own page: "arcane-s02e09", in rare cases
-# "narcoss01e10-189".
-EPISODE_SLUG_SUFFIX = re.compile(r"-?s(\d+)e(\d+)(?:-\d+)?$", re.IGNORECASE)
+# "narcoss01e10-189". A double episode counts as its first: "extant-s01e07e8".
+EPISODE_SLUG_SUFFIX = re.compile(r"-?s(\d+)e(\d+)(?:-?e\d+)?(?:-\d+)?$", re.IGNORECASE)
 # Cards cut long titles, which can leave "… S" or "… S03".
-EPISODE_TITLE_SUFFIX = re.compile(r"\s+S\d*(?:\s*E\d*)?$", re.IGNORECASE)
+EPISODE_TITLE_SUFFIX = re.compile(r"\s+S\d*(?:\s*E\d*|\s*E\d+-?E\d*)?$", re.IGNORECASE)
 
 
 # TODO: update docstring with actual properties and methods of this class, and example values
