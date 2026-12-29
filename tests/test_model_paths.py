@@ -147,6 +147,8 @@ def test_changing_selected_root_updates_complete_video_path(
         "season_number": 1,
         "episode_number": 1,
         "is_series": True,
+        # The nhplayer sites read the episode's language from the page data.
+        "_metadata": {},
     }.items():
         monkeypatch.setattr(cls, name, value, raising=False)
     monkeypatch.setenv(

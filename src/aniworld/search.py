@@ -1289,16 +1289,25 @@ def fetch_kinox_genres():
     )
 
 
+def _kinox_card_title(block):
+    # Quotes can truncate the title attribute, but the heading is sometimes empty.
+    for pattern in (r"<h1>(.*?)</h1>", r'title="([^"]+)"'):
+        match = re.search(pattern, block, re.DOTALL | re.IGNORECASE)
+        if match:
+            title = html_module.unescape(re.sub(r"<[^>]+>", "", match.group(1)))
+            title = re.sub(r"\s*\(\d{4}\)\s*$", "", title).strip()
+            if title:
+                return title
+    return ""
+
+
 def _parse_kinox_cards(page, base):
     """Parse the Kinox movie cards of a search, genre or browse page."""
     results = []
     seen = set()
     for block in page.split('class="Opt leftOpt Headlne"')[1:]:
         href = re.search(r'href="([^"]+)"', block, re.IGNORECASE)
-        title_m = re.search(r'title="([^"]+)"', block, re.IGNORECASE) or re.search(
-            r"<h1>(.*?)</h1>", block, re.DOTALL | re.IGNORECASE
-        )
-        if not (href and title_m):
+        if not href:
             continue
         movie_url = href.group(1).strip()
         if "/Stream/" not in movie_url:
@@ -1307,10 +1316,10 @@ def _parse_kinox_cards(page, base):
             movie_url = base + movie_url
         if movie_url in seen:
             continue
+        title = _kinox_card_title(block)
+        if not title:
+            continue
         seen.add(movie_url)
-
-        title = re.sub(r"<[^>]+>", "", title_m.group(1)).strip()
-        title = re.sub(r"\s*\(\d{4}\)\s*$", "", title).strip()
 
         poster = ""
         pm = re.search(
@@ -1323,7 +1332,7 @@ def _parse_kinox_cards(page, base):
 
         results.append(
             {
-                "title": html_module.unescape(title),
+                "title": title,
                 "url": movie_url,
                 "poster_url": poster,
             }

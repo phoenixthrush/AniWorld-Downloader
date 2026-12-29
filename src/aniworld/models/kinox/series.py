@@ -79,8 +79,8 @@ def _detect_language(html, url, title=""):
         html,
         re.IGNORECASE,
     )
-    if m and m.group(1) == "2":
-        return "English Dub"
+    if m:
+        return "English Dub" if m.group(1) == "2" else "German Dub"
     if "-english" in url.lower() or "english" in (title or "").lower():
         return "English Dub"
     return "German Dub"
@@ -601,6 +601,15 @@ class KinoxSeries:
 
     @property
     def genres(self):
+        # The details table links every genre, the header shows only the first.
+        m = re.search(
+            r'Genre:</td>\s*<td class="Value">(.*?)</td>',
+            self._html,
+            re.DOTALL | re.IGNORECASE,
+        )
+        genres = re.findall(r"<a\b[^>]*>([^<]+)</a>", m.group(1)) if m else []
+        if genres:
+            return [html_lib.unescape(g).strip() for g in genres]
         # <li … title="Genre"><span class="Genre"></span>Science Fiction</li>
         m = re.search(
             r'title="Genre"><span class="Genre"></span>([^<]+)',

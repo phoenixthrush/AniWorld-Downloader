@@ -36,6 +36,9 @@ class HentaiTVEpisode:
     url_pattern = HENTAI_TV_EPISODE_PATTERN
     is_movie = False
     season_number = 1
+    # The shared nhplayer model defaults to the English-subtitled stream.
+    _default_language = "English Sub"
+    _language_key = (Audio.JAPANESE, Subtitles.ENGLISH)
 
     def __init__(
         self, url, selected_path=None, selected_language=None, selected_provider=None
@@ -44,8 +47,7 @@ class HentaiTVEpisode:
             raise ValueError(f"Invalid {self.site_name} URL: {url}")
         self.url = url
         self.__selected_path_param = selected_path
-        # The shared nhplayer model defaults to the English-subtitled stream.
-        self.__selected_language = selected_language or "English Sub"
+        self.__selected_language = selected_language
         self.__selected_provider = selected_provider or self.provider_name
         self.__html = None
         self.__player_html = None
@@ -84,6 +86,7 @@ class HentaiTVEpisode:
                             "genre": item.get("tags", []),
                             "episode": item.get("ep"),
                             "seriesTitle": item.get("title", ""),
+                            "language": item.get("language", ""),
                         }
                     )
                     break
@@ -253,7 +256,7 @@ class HentaiTVEpisode:
     def provider_link(self, language=None, provider=None):
         language = language or self.selected_language
         provider = provider or self.selected_provider
-        if language not in ("English Sub", (Audio.JAPANESE, Subtitles.ENGLISH)):
+        if language not in (self._default_language, self._language_key):
             return None
         return self.url if provider == self.provider_name else None
 
@@ -269,9 +272,7 @@ class HentaiTVEpisode:
 
     @property
     def provider_data(self):
-        return ProviderData(
-            {(Audio.JAPANESE, Subtitles.ENGLISH): {self.provider_name: self.url}}
-        )
+        return ProviderData({self._language_key: {self.provider_name: self.url}})
 
     @property
     def selected_path(self):
@@ -283,7 +284,7 @@ class HentaiTVEpisode:
 
     @property
     def selected_language(self):
-        return self.__selected_language
+        return self.__selected_language or self._default_language
 
     @selected_language.setter
     def selected_language(self, value):
@@ -350,7 +351,7 @@ class HentaiTVEpisode:
     def download(self):
         if not self.provider_link():
             raise ValueError(
-                f"{self.site_name} only provides {self.provider_name} / English Sub"
+                f"{self.site_name} only provides {self.provider_name} / {self._default_language}"
             )
         _prepare_resolution_naming(self)
         self._folder_path.mkdir(parents=True, exist_ok=True)
