@@ -274,8 +274,10 @@ class BurningSeriesEpisode(_BSLanguageMixin):
         series=None,
         episode_number=None,
         season_number=None,
+        language_urls=None,
     ):
         self.url = url
+        self.language_urls = language_urls
         self._series = series
         self._season = season
 
@@ -330,7 +332,7 @@ class BurningSeriesEpisode(_BSLanguageMixin):
 
     @property
     def episode_number(self):
-        return self.__episode_number or 1
+        return self.__episode_number
 
     @property
     def season_number(self):
@@ -392,6 +394,9 @@ class BurningSeriesEpisode(_BSLanguageMixin):
         self.__redirect_url = self.__provider_url = None
 
     def _episode_page_path(self):
+        if self.language_urls is not None:
+            url = self.language_urls.get(self.selected_language)
+            return urlparse(url).path if url else None
         lang = _bs_lang(self.selected_language)
         return f"/serie/{self.__slug}/{self.__season_number}/{self.__epslug}/{lang}"
 
@@ -403,7 +408,9 @@ class BurningSeriesEpisode(_BSLanguageMixin):
 
     @property
     def language_labels(self):
-        """Languages in the page's selector, all known ones when it is missing."""
+        """Use season listings when available, otherwise read the page selector."""
+        if self.language_urls is not None:
+            return list(self.language_urls)
         select = re.search(
             r'<select class="series-language">(.*?)</select>', self._html, re.DOTALL
         )
@@ -420,6 +427,8 @@ class BurningSeriesEpisode(_BSLanguageMixin):
 
     def __extract_provider_data(self):
         path = self._episode_page_path()
+        if not path:
+            return {}
         providers = {}
         # The page also links every other episode's hosters, and it serves
         # another language when the requested one is missing, so only take
@@ -550,7 +559,7 @@ class BurningSeriesSeason(_BSLanguageMixin):
         table = re.search(r'<table class="episodes">(.*?)</table>', html, re.DOTALL)
         if table:
             for m in re.finditer(
-                rf'<td><a href="(?:https?://{BS_HOST_PATTERN}/|/)?(serie/[^"]+?/(\d+)/([^"/]+)/{lang})"',
+                rf'<td><a href="(?:https?://{BS_HOST_PATTERN}/|/)?(serie/{re.escape(slug)}/({self.season_number})/([^"/]+)/{lang})"',
                 table.group(1),
             ):
                 rows.append((m.group(1), int(m.group(2)), m.group(3)))
@@ -559,38 +568,39 @@ class BurningSeriesSeason(_BSLanguageMixin):
 
     @property
     def episodes(self):
-        if self.__episodes is None:
-            slug = bs_slug_from_url(self.url) or self.series.slug
-            codes = list(_BS_LANGS.values())
-            for lang in codes:
-                rows = self._episode_rows(lang)
-                if rows:
-                    break
-            base = bs_current_base()
-            episodes = []
-            seen = set()
-            for path, season_no, epslug in rows:
-                m = re.match(r"(\d+)", epslug)
-                epnum = int(m.group(1)) if m else len(episodes) + 1
-                if epnum in seen:
+        if self.__episodes is not None:
+            return self.__episodes
+
+        # Titles and row order can differ between languages. The leading
+        # episode number identifies a row within this series and season.
+        by_number = {}
+        for label, code in _BS_LANGS.items():
+            for path, _, epslug in self._episode_rows(code):
+                match = re.match(r"(\d+)(?:-|$)", epslug)
+                if not match:
                     continue
-                seen.add(epnum)
-                url = f"{base}/serie/{slug}/{self.season_number}/{epslug}/{lang}"
-                episodes.append(
-                    BurningSeriesEpisode(
-                        url,
-                        season=self,
-                        series=self._series,
-                        episode_number=epnum,
-                        season_number=self.season_number,
-                    )
-                )
-            # Retry a failed language request on the next access.
-            tried = codes[: codes.index(lang) + 1]
-            if all(code in self.__episode_rows for code in tried):
-                self.__episodes = episodes
-            return episodes
-        return self.__episodes
+                number = int(match[1])
+                urls = by_number.setdefault(number, {})
+                urls.setdefault(label, f"{bs_current_base()}/{path}")
+
+        if not self.__episode_rows:
+            raise RuntimeError("Could not load any BurningSeries language page.")
+
+        episodes = [
+            BurningSeriesEpisode(
+                next(iter(urls.values())),
+                season=self,
+                series=self._series,
+                episode_number=number,
+                season_number=self.season_number,
+                language_urls=urls,
+            )
+            for number, urls in sorted(by_number.items())
+        ]
+        # Successful pages are cached individually, so only failed pages retry.
+        if len(self.__episode_rows) == len(_BS_LANGS):
+            self.__episodes = episodes
+        return episodes
 
     @property
     def episode_count(self):
@@ -599,10 +609,10 @@ class BurningSeriesSeason(_BSLanguageMixin):
     @property
     def language_labels(self):
         """Which languages have episodes this season (cheap, cached)."""
-        labels = [
-            label for label, code in _BS_LANGS.items() if self._episode_rows(code)
-        ]
-        return labels or ["German Dub"]
+        offered = {
+            label for episode in self.episodes for label in episode.language_labels
+        }
+        return [label for label in _BS_LANGS if label in offered]
 
     def download(self):
         # One failed episode must not abandon the rest of the batch.

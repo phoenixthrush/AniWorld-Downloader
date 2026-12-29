@@ -831,3 +831,77 @@ def test_proxy_image_stops_reading_when_the_size_limit_is_exceeded(
     assert response.status_code == 502
     assert not response.data
     upstream.__exit__.assert_called_once()
+
+
+def test_burningseries_dialog_uses_per_episode_languages_and_urls(client, monkeypatch):
+    from aniworld.models.burningseries import series as bs
+
+    calls = []
+
+    def fetch(path):
+        calls.append(path)
+        if path == "/serie/Demo":
+            return "<h2>Demo</h2>"
+        if path.count("/") == 5:
+            return f'<a href="{path}/VOE">VOE</a>'
+        code = path.rsplit("/", 1)[-1]
+        rows = {"des": ["1-Eins"], "en": ["1-One", "2-Two"]}.get(code, [])
+        links = "".join(
+            f'<td><a href="serie/Demo/1/{slug}/{code}">Episode</a></td>'
+            for slug in rows
+        )
+        return f'<table class="episodes">{links}</table>'
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    url = "https://bs.cine.to/serie/Demo/1"
+    result = client.get("/api/episodes", query_string={"url": url}).get_json()
+    first, second = result["episodes"]
+    assert first["available_languages"] == ["German Sub", "English Dub"]
+    assert second["available_languages"] == ["English Dub"]
+    assert first["language_urls"] == {
+        "German Sub": f"{url}/1-Eins/des",
+        "English Dub": f"{url}/1-One/en",
+    }
+    assert second["url"] == second["language_urls"]["English Dub"] == f"{url}/2-Two/en"
+    assert len([p for p in calls if p.count("/") == 4]) == 4
+    assert not any(p.count("/") == 5 for p in calls)
+    calls.clear()
+    response = client.get(
+        "/api/providers",
+        query_string={
+            "url": first["language_urls"]["English Dub"],
+            "language": "English Dub",
+        },
+    )
+    assert response.get_json() == {"providers": {"English Dub": ["VOE"]}}
+    assert calls == ["/serie/Demo/1/1-One/en"]
+
+    calls.clear()
+    monkeypatch.setenv("ANIWORLD_DISABLE_ENGLISH_SUB", "1")
+    query = {"url": first["url"], "language": "English Sub"}
+    response = client.get("/api/providers", query_string=query)
+    assert response.get_json() == {"providers": {}}
+    query["language"] = "Unknown"
+    assert client.get("/api/providers", query_string=query).status_code == 400
+    assert not calls
+
+
+def test_burningseries_failed_listing_is_distinct_from_an_empty_season(
+    client, monkeypatch
+):
+    from aniworld.models.burningseries import series as bs
+
+    def fail(path):
+        if path == "/serie/Demo":
+            return "<h2>Demo</h2>"
+        raise ConnectionError("unavailable")
+
+    url = "https://bs.cine.to/serie/Demo/1"
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fail)
+    assert client.get("/api/episodes", query_string={"url": url}).status_code == 500
+    monkeypatch.setattr(
+        bs, "bs_get_with_fallback", lambda path: '<table class="episodes"></table>'
+    )
+    assert client.get("/api/episodes", query_string={"url": url}).get_json() == {
+        "episodes": []
+    }
