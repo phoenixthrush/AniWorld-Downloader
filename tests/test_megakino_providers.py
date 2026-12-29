@@ -142,6 +142,42 @@ def test_serial_metadata_skips_empty_spans_and_the_site_category(monkeypatch):
     assert episode.genres == ["Drama"]
 
 
+def test_web_seasons_reports_a_failed_lookup_and_allows_retry(client, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import niquests
+
+    url = "https://megakino.example/drama/1-demo.html"
+    token = SimpleNamespace(cookies={})
+    page = SimpleNamespace(
+        text='<select class="se-select"><option value="ep1">Pilot</option></select>',
+        raise_for_status=Mock(),
+    )
+    get = Mock(
+        side_effect=[
+            token,
+            niquests.exceptions.Timeout("private upstream details"),
+            token,
+            page,
+        ]
+    )
+    monkeypatch.setattr(niquests, "get", get)
+
+    failed = client.get("/api/seasons", query_string={"url": url})
+    assert failed.status_code == 502
+    assert "seasons" not in failed.get_json()
+    assert "try again" in failed.get_json()["error"].lower()
+    assert "private upstream details" not in failed.get_data(as_text=True)
+
+    retried = client.get("/api/seasons", query_string={"url": url})
+    assert retried.status_code == 200
+    assert retried.get_json()["seasons"] == [
+        {"url": url, "season_number": 1, "episode_count": 1, "are_movies": False}
+    ]
+    assert [c.args[0] for c in get.call_args_list].count(url) == 2
+
+
 def test_web_seasons_list_serials_under_genre_paths(monkeypatch):
     from aniworld.providers import resolve_provider
     from aniworld.web.views.api_media import _single_page_seasons

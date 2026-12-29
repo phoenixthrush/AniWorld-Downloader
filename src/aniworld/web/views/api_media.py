@@ -241,7 +241,12 @@ def seasons():
         url = normalize_url(url)
         provider = resolve_provider(url)
         if provider.name in SINGLE_PAGE_SITES:
-            return jsonify({"seasons": _single_page_seasons(provider, url)})
+            listed = _single_page_seasons(provider, url)
+            if listed is None:
+                return jsonify(
+                    {"error": "Could not load the MegaKino title. Please try again."}
+                ), 502
+            return jsonify({"seasons": listed})
         if provider.name in media.SELF_HOSTED_LANGUAGES:
             # Neither site has seasons. HentaiHaven's count fills in once the
             # episodes load, counting them here would fetch the page twice.
@@ -309,7 +314,8 @@ def _single_page_seasons(provider, url):
                     }
                 ]
         except Exception as exc:
-            logger.warning("MegaKino series detection failed: %s", exc)
+            logger.warning("MegaKino series detection failed (%s)", type(exc).__name__)
+            return None
 
     return [{"url": url, "season_number": 1, "episode_count": 1, "are_movies": True}]
 
