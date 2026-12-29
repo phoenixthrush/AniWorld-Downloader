@@ -395,7 +395,7 @@ class MegaKinoEpisode:
 
     def __extract_links_from_span(self, itemprop: str):
         match = re.search(
-            rf'<span\s+itemprop=["\']{itemprop}["\']\s*>(.+?)</span>',
+            rf'<span\s+itemprop=["\']{itemprop}["\']\s*>(.*?)</span>',
             self._html,
             re.DOTALL,
         )
@@ -458,7 +458,9 @@ class MegaKinoEpisode:
 
         genres = [genre.strip() for genre in match.group(1).split("/")]
         self.__genres = [
-            genre for genre in genres if genre and genre.lower() != "filme"
+            genre
+            for genre in genres
+            if genre and genre.lower() not in ("filme", "serien")
         ]
 
     def __extract_country(self):
@@ -522,7 +524,7 @@ class MegaKinoEpisode:
 
     def __extract_producer(self):
         match = re.search(
-            r'<span\s+itemprop=["\']productionCompany["\']\s*>(.+?)</span>',
+            r'<span\s+itemprop=["\']productionCompany["\']\s*>(.*?)</span>',
             self._html,
             re.DOTALL,
         )
@@ -530,7 +532,7 @@ class MegaKinoEpisode:
             self.__producer = None
             return
 
-        self.__producer = re.sub(r"\s+", " ", match.group(1)).strip()
+        self.__producer = re.sub(r"\s+", " ", match.group(1)).strip() or None
 
     def __extract_age_rating(self):
         match = re.search(
