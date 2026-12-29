@@ -1,12 +1,13 @@
 """FilmPalast lists the English dub of a film as a separate "*ENGLISH*" page."""
 
+import sys
 from types import SimpleNamespace
 
 import niquests
 import pytest
 
-from aniworld import search
-from aniworld.models.common import http
+from aniworld import entry, search
+from aniworld.models.common import common, http
 from aniworld.models.filmpalast_to import FilmPalastEpisode
 from aniworld.web import media
 
@@ -25,6 +26,8 @@ def film(title, year, director, code):
 
 
 PAGES = {
+    "harbor": film("Harbor", 2026, "A. North", "de"),
+    "harbor-english": film("Harbor", 2026, "A. North", "en"),
     "avengers-doomsday": film("Avengers: Doomsday", 2026, "Joe Russo", "de"),
     "avengers-doomsday-english": film(
         "Avengers: Doomsday *ENGLISH*", 2026, "Joe Russo", "en"
@@ -193,3 +196,129 @@ def test_a_list_survives_a_failed_lookup(site):
     slugs = ["avengers-doomsday", "avengers-doomsday-english"]
     results = search._parse_filmpalast_cards(cards(*slugs), "https://filmpalast.to")
     assert [result["url"].removeprefix(BASE) for result in results] == slugs
+
+
+@pytest.mark.parametrize(
+    "slug,default,flags,expected,code",
+    [
+        ("avengers-doomsday-english", GERMAN, [], ENGLISH, "en"),
+        ("avengers-doomsday-english", GERMAN, ["--language", GERMAN], GERMAN, "de"),
+        ("avengers-doomsday", GERMAN, ["-l", ENGLISH], ENGLISH, "en"),
+        ("avengers-doomsday", ENGLISH, [], ENGLISH, "en"),
+        ("iron-lung-english", GERMAN, [], ENGLISH, "en"),
+        ("cocaine-bear-englisch", GERMAN, [], ENGLISH, "en"),
+        ("johnny-english", GERMAN, [], GERMAN, "de"),
+    ],
+)
+def test_direct_cli_uses_english_page_unless_overridden(
+    site, monkeypatch, slug, default, flags, expected, code
+):
+    monkeypatch.setenv("ANIWORLD_LANGUAGE", default)
+    monkeypatch.setattr(sys, "argv", ["aniworld", BASE + slug, *flags])
+    selected = []
+    monkeypatch.setattr(
+        FilmPalastEpisode,
+        "download",
+        lambda movie: selected.append((movie.selected_language, movie.redirect_url)),
+    )
+    assert entry.aniworld() == 0
+    assert selected == [(expected, f"https://voe.sx/{code}")]
+
+
+@pytest.mark.parametrize("source", ["--no-menu", "--episode-file"])
+def test_batch_language_is_local_to_each_url(site, monkeypatch, tmp_path, source):
+    urls = [BASE + "iron-lung-english", BASE + "avengers-doomsday"]
+    if source == "--episode-file":
+        path = tmp_path / "movies.txt"
+        path.write_text("\n".join(urls))
+        urls = [str(path)]
+    monkeypatch.setenv("ANIWORLD_LANGUAGE", GERMAN)
+    monkeypatch.setattr(sys, "argv", ["aniworld", source, *urls])
+    selected = []
+    monkeypatch.setattr(
+        FilmPalastEpisode,
+        "download",
+        lambda movie: selected.append(movie.selected_language),
+    )
+    assert entry.aniworld() == 0
+    assert selected == [ENGLISH, GERMAN]
+
+
+@pytest.mark.parametrize("folders", ["0", "1"])
+def test_slug_only_english_release_has_its_own_path(site, monkeypatch, folders):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", folders)
+    monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "0")
+
+    movie = FilmPalastEpisode(BASE + "harbor", selected_language=GERMAN)
+    german = movie._episode_path
+    movie.selected_language = ENGLISH
+    english = movie._episode_path
+    assert german.stem == "Harbor (2026)"
+    assert english.stem == "Harbor ENGLISH (2026)"
+    direct = FilmPalastEpisode(BASE + "harbor-english", selected_language=ENGLISH)
+    assert direct._episode_path == english
+    assert site.requested == ["harbor", "harbor-english", "harbor-english"]
+
+
+def test_same_year_with_conflicting_directors_keeps_both_films(site, monkeypatch):
+    monkeypatch.setitem(
+        PAGES, "harbor-english", film("Harbor *ENGLISH*", 2026, "B. West", "en")
+    )
+    slugs = ["harbor", "harbor-english"]
+    results = search._parse_filmpalast_cards(cards(*slugs), "https://filmpalast.to")
+    assert [row["url"] for row in results] == [BASE + slug for slug in slugs]
+    assert FilmPalastEpisode(BASE + "harbor").provider_link(ENGLISH, "VOE") is None
+    assert (
+        FilmPalastEpisode(BASE + "harbor-english").provider_link(GERMAN, "VOE") is None
+    )
+
+
+@pytest.mark.parametrize("folders", ["0", "1"])
+def test_old_english_file_is_reused_and_never_takes_german_audio(
+    site, monkeypatch, downloads, folders
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", folders)
+    folder = downloads / "Harbor (2026)" if folders == "1" else downloads
+    folder.mkdir(exist_ok=True)
+    old = folder / "Harbor (2026).mkv"
+    old.write_bytes(b"old")
+    monkeypatch.setattr(
+        "ffmpeg.probe",
+        lambda path: {
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio", "tags": {"language": "eng"}},
+            ]
+        },
+    )
+
+    movie = FilmPalastEpisode(BASE + "harbor", selected_language=ENGLISH)
+    assert movie._episode_path == old
+    assert common._media_title(movie) == "Harbor ENGLISH (2026)"
+    movie.selected_language = GERMAN
+    assert movie._episode_path.stem == "Harbor GERMAN (2026)"
+    movie.selected_path = str(downloads / "other")
+    assert movie._episode_path.stem == "Harbor (2026)"
+
+
+def test_an_old_mistagged_english_release_is_left_alone(site, monkeypatch, downloads):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", "0")
+    monkeypatch.setattr(
+        "ffmpeg.probe",
+        lambda path: {
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio", "tags": {"language": "deu"}},
+            ]
+        },
+    )
+    old = downloads / "Iron Lung ENGLISH (2026).mkv"
+    old.write_bytes(b"old")
+    url = BASE + "iron-lung-english"
+    movie = FilmPalastEpisode(url, selected_language=ENGLISH)
+    assert movie._episode_path == downloads / "Iron Lung ENGLISH (2026) [eng].mkv"
+    movie._episode_path.write_bytes(b"other")
+    conflict = FilmPalastEpisode(url, selected_language=ENGLISH)
+    with pytest.raises(FileExistsError):
+        _ = conflict._episode_path
+    assert common._media_title(conflict) == "Iron Lung ENGLISH (2026)"

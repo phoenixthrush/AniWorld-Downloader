@@ -5,6 +5,7 @@ import sys
 from .arguments import parse_args
 from .config import ACTION_METHODS, VERSION
 from .logger import get_logger
+from .models import FilmPalastEpisode
 from .models.common import run_each
 from .models.common.batch import run_batch
 from .models.common.http import PlayerVerificationTimeout
@@ -134,18 +135,26 @@ def aniworld():
 
         action = (args.action or "download").lower()
 
+        def run_url(url):
+            obj = model_for_url(url)
+            # A pasted English release takes precedence over the configured
+            # default. Keep the choice local to this URL in mixed batches.
+            if (
+                isinstance(obj, FilmPalastEpisode)
+                and args.url
+                and not args.language
+                and obj._is_english
+            ):
+                obj.selected_language = "English Dub"
+            run_action(obj, action)
+
         no_menu = os.getenv("ANIWORLD_NO_MENU") == "1"
         if no_menu:
             logger.debug(args.url)
             if not args.url:
                 raise ValueError("No URLs provided while using --no-menu")
         if no_menu or (args.episode_file and args.url):
-            failures = run_batch(
-                args.url,
-                action,
-                lambda url: run_action(model_for_url(url), action),
-                str,
-            )
+            failures = run_batch(args.url, action, run_url, str)
             return int(bool(failures))
 
         from .search import search
@@ -162,8 +171,7 @@ def aniworld():
 
         # If provider is NOT AniWorld -> bypass menu
         if provider.name != "AniWorld" and provider.name != "SerienStream":
-            obj = model_for_url(url)
-            run_action(obj, action)
+            run_url(url)
             return 0
 
         # If AniWorld but URL is episode OR season -> bypass menu too
