@@ -55,7 +55,7 @@ SINGLE_PAGE_SITES = ("MegaKino", "FilmPalast", "Filmo")
 
 # These resolve their stream per episode, so the language is read once at the
 # season level instead of probing every episode.
-SEASON_LEVEL_LANGUAGE_SITES = ("Kinox", "BurningSeries")
+SEASON_LEVEL_LANGUAGE_SITES = ("Kinox",)
 
 # Sites whose season endpoint has no per-episode language information. Keeping
 # the known languages here avoids probing every episode just to build the list.
@@ -425,7 +425,9 @@ def _season_episodes(provider, url, series_url):
     downloaded_urls = media.downloaded_episode_urls(found, episodes) if found else set()
     results = []
     for episode in episodes:
-        if season_languages is not None:
+        if provider.name == "BurningSeries":
+            languages = episode.language_labels
+        elif season_languages is not None:
             languages = season_languages
         elif provider.name == "SerienStream":
             row_languages = episode_languages.get(
@@ -467,6 +469,8 @@ def _season_episodes(provider, url, series_url):
                 "page_count": 0,
             }
         )
+        if provider.name == "BurningSeries":
+            results[-1]["language_urls"] = episode.language_urls
     return results
 
 
@@ -553,6 +557,28 @@ def _mangafire_pages(provider, url, series_url):
     ]
 
 
+def _burningseries_provider_data(provider, url):
+    """A page only lists its own language's hosters, so read each offered one."""
+    provider_data = {}
+    offered = media.BADGE_ORDER
+    error = None
+    for language in media.BADGE_ORDER:
+        if language == "English Sub" and english_sub_disabled():
+            continue
+        if language not in offered:
+            continue
+        try:
+            episode = provider.episode_cls(url=url, selected_language=language)
+            provider_data.update(episode.provider_data)
+            offered = episode.language_labels
+        except Exception as exc:
+            logger.warning("%s providers failed for %s: %s", language, url, exc)
+            error = exc
+    if error and not provider_data:
+        raise error
+    return provider_data
+
+
 def providers():
     url = _requested_url()
     if not url:
@@ -564,11 +590,26 @@ def providers():
         if provider.name == "MangaFire":
             return jsonify({"providers": {}})
 
-        episode = provider.episode_cls(url=url, **_build_kwargs(provider))
+        if provider.name == "BurningSeries":
+            language = request.args.get("language")
+            if language is None:
+                provider_data = _burningseries_provider_data(provider, url)
+            elif language not in media.BADGE_ORDER:
+                return jsonify({"error": "Unknown BurningSeries language"}), 400
+            elif language == "English Sub" and english_sub_disabled():
+                provider_data = {}
+            else:
+                provider_data = provider.episode_cls(
+                    url=url, selected_language=language
+                ).provider_data
+        else:
+            provider_data = provider.episode_cls(
+                url=url, **_build_kwargs(provider)
+            ).provider_data
         return jsonify(
             {
                 "providers": media.provider_map(
-                    episode.provider_data, drop_english_sub=english_sub_disabled()
+                    provider_data, drop_english_sub=english_sub_disabled()
                 )
             }
         )

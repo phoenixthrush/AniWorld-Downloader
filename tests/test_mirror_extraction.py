@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from aniworld.config import BURNINGSERIES_EPISODE_PATTERN, BURNINGSERIES_SEASON_PATTERN
 from aniworld.extractors.provider import vixeo
 from aniworld.models.burningseries import series as bs
 from aniworld.models.filmpalast_to import FilmPalastEpisode
@@ -241,13 +242,20 @@ def test_burningseries_season_fetches_each_language_once(monkeypatch):
     assert season.language_labels == ["German Dub"]
     assert season.language_labels == ["German Dub"]
     assert len(season.episodes) == 1
-    assert paths == ["/serie/from/1/de", "/serie/from/1/en"]
+    assert paths == [
+        "/serie/from/1/de",
+        "/serie/from/1/des",
+        "/serie/from/1/en",
+        "/serie/from/1/jps",
+    ]
 
 
 def test_burningseries_recovers_episode_rows_after_a_failed_request(monkeypatch):
     results = iter(
         [
             ConnectionError("German page unavailable"),
+            "",
+            "",
             "",
             '<table class="episodes"><td><a href="serie/from/1/1-title/de">Episode</a></td></table>',
         ]
@@ -265,4 +273,151 @@ def test_burningseries_recovers_episode_rows_after_a_failed_request(monkeypatch)
     assert season.episodes == []
     assert len(season.episodes) == 1
     assert len(season.episodes) == 1
-    assert get.call_count == 3
+    assert get.call_count == 5
+
+
+def test_burningseries_providers_belong_to_the_episode(monkeypatch):
+    # The page lists the season's other episodes with their hosters first.
+    page = """
+<div class="epiInfo 1"><div class="links">
+<a href="serie/Breaking-Bad/3/1-No-Mas/de/VOE" title="VOE"><i class="hoster VOE"></i></a>
+<a href="serie/Breaking-Bad/3/1-No-Mas/de/Filemoon" title="Filemoon"><i class="hoster Filemoon"></i></a>
+</div></div>
+<ul class="hoster-tabs top">
+<li class="active"><a class="special" href="serie/Breaking-Bad/3/5-Mas/de/VOE">
+<i class="hoster VOE"></i>VOE</a></li>
+<li><a href="serie/Breaking-Bad/3/5-Mas/de/Doodstream">
+<i class="hoster Doodstream"></i>Doodstream</a></li>
+</ul>
+"""
+    monkeypatch.setattr(bs, "bs_get_with_fallback", lambda path: page)
+    episode = bs.BurningSeriesEpisode(
+        "https://bs.cine.to/serie/Breaking-Bad/3/5-Mas/de",
+        selected_language="German Dub",
+    )
+    assert episode.provider_data == {
+        bs.LANG_KEY_MAP["1"]: {
+            "VOE": "serie/Breaking-Bad/3/5-Mas/de/VOE",
+            "Doodstream": "serie/Breaking-Bad/3/5-Mas/de/Doodstream",
+        }
+    }
+
+
+def test_burningseries_ignores_a_language_the_site_lacks(monkeypatch):
+    # /en of a German-only series serves the German page.
+    def fetch(path):
+        return (
+            '<table class="episodes"><tr><td>'
+            '<a href="serie/Naruto/1/1-Episode-001-Wer-ist-Naruto/de">1</a></td><td>'
+            '<a href="serie/Naruto/1/1-Episode-001-Wer-ist-Naruto/de/VOE" title="VOE">'
+            '<i class="hoster VOE"></i></a></td></tr></table>'
+        )
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    season = bs.BurningSeriesSeason("https://bs.cine.to/serie/Naruto/1")
+    assert season.language_labels == ["German Dub"]
+    episode = bs.BurningSeriesEpisode(
+        "https://bs.cine.to/serie/Naruto/1/1-Episode-001-Wer-ist-Naruto/de",
+        selected_language="English Dub",
+    )
+    assert episode.provider_data == {}
+
+
+def test_burningseries_lists_subbed_only_series(monkeypatch):
+    slug = "Tensei-Goblin-What-s-Wrong-with-Getting-Reborn-as-a-Goblin"
+    epslug = "1-So-What-s-Wrong-with-Getting-Reborn-as-a-Goblin"
+
+    def fetch(path):
+        return (
+            f'<table class="episodes"><tr><td><a href="serie/{slug}/1/{epslug}/des">'
+            f'1</a></td><td><a href="serie/{slug}/1/{epslug}/des/VOE" title="VOE">'
+            '<i class="hoster VOE"></i></a></td></tr></table>'
+        )
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    season = bs.BurningSeriesSeason(f"https://bs.cine.to/serie/{slug}/1")
+    assert season.language_labels == ["German Sub"]
+    assert [episode.url for episode in season.episodes] == [
+        f"https://bs.cine.to/serie/{slug}/1/{epslug}/des"
+    ]
+    episode = bs.BurningSeriesEpisode(
+        season.episodes[0].url, selected_language="German Sub"
+    )
+    assert episode.provider_data == {
+        bs.LANG_KEY_MAP["3"]: {"VOE": f"serie/{slug}/1/{epslug}/des/VOE"}
+    }
+    assert episode.redirect_url == f"serie/{slug}/1/{epslug}/des/VOE"
+    assert BURNINGSERIES_SEASON_PATTERN.match(f"https://bs.cine.to/serie/{slug}/1/des")
+    assert BURNINGSERIES_EPISODE_PATTERN.match(episode.url)
+
+
+def test_burningseries_merges_numbers_and_keeps_language_specific_paths(monkeypatch):
+    calls = []
+
+    def fetch(path):
+        calls.append(path)
+        lang = path.rsplit("/", 1)[-1]
+        if path.count("/") == 5:
+            return f'<a href="{path}/VOE">VOE</a>'
+        rows = {
+            "de": ["3-Drei", "1-Eins", "1-Eins"],
+            "des": ["2-Two", "1-One"],
+            "en": ["4-Four", "3-Three"],
+            "jps": ["0-Special"],
+        }[lang]
+        links = "".join(
+            f'<td><a href="serie/Demo/0/{slug}/{lang}">Episode</a></td>'
+            for slug in rows
+        )
+        return (
+            '<table class="episodes">'
+            + links
+            + '<td><a href="serie/Other/0/8-Other/de">8</a></td>'
+            + '<td><a href="serie/Demo/1/9-Other/de">9</a></td></table>'
+        )
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    season = bs.BurningSeriesSeason("https://bs.cine.to/serie/Demo/0")
+    episodes = season.episodes
+    assert [ep.episode_number for ep in episodes] == [0, 1, 2, 3, 4]
+    assert [ep.language_labels for ep in episodes] == [
+        ["English Sub"],
+        ["German Dub", "German Sub"],
+        ["German Sub"],
+        ["German Dub", "English Dub"],
+        ["English Dub"],
+    ]
+    assert season.episode_count == 5
+    assert len(calls) == 4
+    first = episodes[1]
+    first.selected_provider = "VOE"
+    first.selected_language = "German Sub"
+    assert first.redirect_url == "/serie/Demo/0/1-One/des/VOE"
+    first.selected_language = "German Dub"
+    assert first.redirect_url == "/serie/Demo/0/1-Eins/de/VOE"
+    first.selected_language = "English Dub"
+    assert first.provider_data == {}
+    assert len(calls) == 6
+
+
+def test_burningseries_partial_season_retries_only_the_failed_language(monkeypatch):
+    calls = []
+
+    def fetch(path):
+        code = path.rsplit("/", 1)[-1]
+        calls.append(code)
+        if code == "en" and calls.count("en") == 1:
+            raise ConnectionError("temporary")
+        served = "en" if code == "en" else "des"
+        number = 2 if served == "en" else 1
+        return (
+            '<table class="episodes"><td>'
+            f'<a href="serie/Demo/1/{number}-Name/{served}">Episode</a></td></table>'
+        )
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    season = bs.BurningSeriesSeason("https://bs.cine.to/serie/Demo/1")
+    assert [ep.episode_number for ep in season.episodes] == [1]
+    assert [ep.episode_number for ep in season.episodes] == [1, 2]
+    assert season.language_labels == ["German Sub", "English Dub"]
+    assert calls == ["de", "des", "en", "jps", "en"]

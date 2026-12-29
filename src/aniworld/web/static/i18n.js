@@ -54,6 +54,7 @@
       "index.no_results": "Keine Ergebnisse gefunden.",
       "index.no_episodes_selected": "Keine Episoden ausgewählt.",
       "index.no_episodes": "Keine Episoden verfügbar.",
+      "index.language_skipped": "{count} ohne {language} übersprungen.",
       "index.queued": "Zur Warteschlange hinzugefügt",
       "index.search_failed": "Suche fehlgeschlagen",
       "index.load_failed": "Titel konnte nicht geladen werden",
