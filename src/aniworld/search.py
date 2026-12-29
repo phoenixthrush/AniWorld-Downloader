@@ -92,9 +92,13 @@ def random_anime():
         return None
 
 
-def query(keyword):
+def query(keyword, *, limit=None):
     """Return AniWorld series search results using the existing link format."""
-    results = []
+    validate_limit(limit)
+    if limit == 0:
+        return []
+    results = {}
+    previous_html = None
     # The plain search page only previews 6 shows; type=shows lists them all.
     for page in range(1, MAX_PAGES + 1):
         try:
@@ -104,18 +108,25 @@ def query(keyword):
                 timeout=15,
             )
             response.raise_for_status()
-        except Exception as e:
+            html = response.text or ""
+        except Exception as exc:
             if page == 1:
                 raise
-            logger.error(f"Failed to fetch AniWorld search page {page}: {e}")
+            logger.warning(
+                "AniWorld search page %s failed (%s)", page, type(exc).__name__
+            )
             break
-        results.extend(
-            {**item, "link": item["url"].removeprefix(HOME_URL)}
-            for item in _parse_aniworld_cards(response.text)
-        )
-        if not re.search(r'<a\b[^>]*\brel="next"', response.text):
+        if html == previous_html:
             break
-    return results
+        previous_html = html
+        for item in _parse_aniworld_cards(html):
+            url = item["url"]
+            results.setdefault(url, {**item, "link": url.removeprefix(HOME_URL)})
+            if limit_reached(results, limit):
+                return list(results.values())
+        if not re.search(r'<a\b[^>]*\brel="next"', html):
+            break
+    return list(results.values())
 
 
 def _relevance_score(title: str, keyword: str) -> int:
@@ -607,10 +618,7 @@ def query_aniworld(keyword="", *, genre=None, limit=None):
             page += 1
     if not keyword.strip():
         return []
-    results = query(keyword) or []
-    if isinstance(results, dict):
-        results = [results]
-    return limit_results(results, limit)
+    return query(keyword, limit=limit)
 
 
 def fetch_new_animes():
@@ -638,7 +646,8 @@ def fetch_popular_animes():
         html,
         re.DOTALL,
     )
-    return _parse_aniworld_cards(now[1]) if now else []
+    # A missing tab is a failed fetch for the browse cache, not an empty ranking.
+    return _parse_aniworld_cards(now[1]) if now else None
 
 
 @_cache_homepage

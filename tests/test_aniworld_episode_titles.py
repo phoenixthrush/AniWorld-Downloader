@@ -32,8 +32,13 @@ ENGLISH_ONLY = """
     [
         (BOTH, "Das Schicksal der Abenteurer", "The Fate of Particular Adventurers"),
         (ENGLISH_ONLY, "", "The God Who Destroys"),
+        (
+            ENGLISH_ONLY + '<span class="episode-title__alt"> &nbsp; </span>',
+            "",
+            "The God Who Destroys",
+        ),
     ],
-    ids=["both", "english-only"],
+    ids=["both", "english-only", "blank-alternate"],
 )
 def test_episode_page_titles(html, german, english):
     episode = AniworldEpisode(f"{SERIES}/staffel-1/episode-1")

@@ -412,7 +412,7 @@ class AniworldEpisode:
 
     def __extract_title_de(self):
         """Read the German title, which the episode view shows only beside an English one."""
-        if not class_content(self._html, "span", "episode-title__alt"):
+        if not text(class_content(self._html, "span", "episode-title__alt")):
             return ""
         return text(class_content(self._html, "span", "episode-title__main"))
 

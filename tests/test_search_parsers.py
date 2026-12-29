@@ -6,6 +6,8 @@ these still pass and only the app notices, which is the intended split.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -277,7 +279,7 @@ def test_search_follows_the_pager_until_it_stops_linking_forward(monkeypatch):
     calls = []
     pages = {
         1: _search_card("a") + '<a class="pager-btn" href="?page=2" rel="next">',
-        2: _search_card("b"),
+        2: _search_card("a") + _search_card("b"),
     }
 
     class Response:
@@ -299,8 +301,21 @@ def test_search_follows_the_pager_until_it_stops_linking_forward(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("limit,requests", [(None, 2), (1, 1)])
+def test_search_stops_on_a_repeated_page_or_enough_hits(monkeypatch, limit, requests):
+    html = _search_card("a") + '<a href="?page=2" rel="next">Next</a>'
+    get = Mock(return_value=SimpleNamespace(text=html, raise_for_status=lambda: None))
+    monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
+
+    hits = search.query_aniworld("dragon", limit=limit)
+    assert [item["link"] for item in hits] == ["/anime/stream/a"]
+    assert get.call_count == requests
+
+
 @pytest.mark.parametrize("failing_page", [1, 2])
-def test_search_keeps_its_hits_when_a_later_page_fails(monkeypatch, failing_page):
+def test_search_keeps_its_hits_when_a_later_page_fails(
+    monkeypatch, failing_page, caplog
+):
     class Response:
         text = _search_card("a") + '<a class="pager-btn" href="?page=2" rel="next">'
 
@@ -309,7 +324,7 @@ def test_search_keeps_its_hits_when_a_later_page_fails(monkeypatch, failing_page
 
     def get(url, params=None, **kwargs):
         if params["page"] == failing_page:
-            raise ConnectionError("offline")
+            raise ConnectionError("private-search-url")
         return Response()
 
     monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
@@ -318,6 +333,7 @@ def test_search_keeps_its_hits_when_a_later_page_fails(monkeypatch, failing_page
             search.query("dragon")
     else:
         assert [item["link"] for item in search.query("dragon")] == ["/anime/stream/a"]
+        assert "private-search-url" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -354,6 +370,21 @@ def test_popular_animes_read_only_the_current_ranking(monkeypatch):
     assert titles == ["a"]
 
 
-def test_popular_animes_without_the_ranking_are_empty(monkeypatch):
-    monkeypatch.setattr(search, "_fetch_homepage", lambda: "<html>redesigned</html>")
-    assert search.fetch_popular_animes() == []
+def test_missing_ranking_is_retried_but_a_present_ranking_can_be_empty(
+    client, monkeypatch
+):
+    from aniworld.web.views import api_media
+
+    monkeypatch.setattr(api_media, "_browse_cache", {})
+    pages = iter(
+        [
+            "<section>" + _rank_pane("week", "other") + "</section>",
+            '<section><div id="v2-rank-now"></div></section>',
+        ]
+    )
+    monkeypatch.setattr(search, "_fetch_homepage", lambda: next(pages))
+
+    assert client.get("/api/popular-animes").status_code == 500
+    retried = client.get("/api/popular-animes")
+    assert retried.status_code == 200
+    assert retried.get_json() == {"results": []}
