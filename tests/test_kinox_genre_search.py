@@ -146,3 +146,13 @@ def test_page_reads_every_genre_and_the_language_flag():
     )
     assert entry.genres == ["Action", "Adventure", "Komödie"]
     assert entry.language_labels == ["German Dub"]
+
+
+@pytest.mark.parametrize("heading", ["", "  ", "<span></span>", "&nbsp;"])
+def test_empty_heading_uses_card_title(heading):
+    page = (
+        '<div class="Opt leftOpt Headlne"><a href="/Stream/Demo.html" '
+        f'title="City &amp; Sea (2026)"><h1>{heading}</h1></a></div>'
+    )
+    results = search._parse_kinox_cards(page, "https://kinox.example")
+    assert [item["title"] for item in results] == ["City & Sea"]
