@@ -99,6 +99,13 @@ def test_an_episode_url_is_cut_back_to_its_series():
     )
 
 
+def test_a_movie_url_is_cut_back_to_its_series():
+    assert (
+        autosync._series_url("https://aniworld.to/anime/stream/naruto/filme/film-2")
+        == "https://aniworld.to/anime/stream/naruto"
+    )
+
+
 def test_a_series_url_is_left_alone():
     url = "https://aniworld.to/anime/stream/naruto"
     assert autosync._series_url(url) == url
@@ -117,6 +124,9 @@ def feed(monkeypatch):
     return use
 
 
+FILM = "https://aniworld.to/anime/stream/naruto/filme/film-"
+
+
 def entry(title, slug, languages=("german",), episode=5):
     return {
         "title": title,
@@ -131,6 +141,16 @@ def test_a_new_episode_of_a_series_on_disk_is_a_candidate(feed, downloads):
     candidates = autosync.find_candidates()
     assert len(candidates) == 1
     assert candidates[0]["series_url"] == "https://aniworld.to/anime/stream/naruto"
+
+
+def test_a_new_movie_joins_its_series_candidate(feed, downloads):
+    (downloads / "Naruto").mkdir()
+    movie = {**entry("Naruto", "naruto"), "url": f"{FILM}2"}
+    feed([entry("Naruto", "naruto"), movie])
+    candidates = autosync.find_candidates()
+    assert len(candidates) == 1
+    assert candidates[0]["series_url"] == "https://aniworld.to/anime/stream/naruto"
+    assert f"{FILM}2" in candidates[0]["new_episodes_with_langs"]
 
 
 def test_a_series_that_is_not_on_disk_is_ignored(feed, downloads):
@@ -431,10 +451,25 @@ def _on_disk(monkeypatch, *pairs):
 
 def test_parsing_the_numbers_out_of_an_episode_url():
     assert autosync._numbers(f"{EP}12") == (1, 12)
-    assert (
-        autosync._numbers("https://aniworld.to/anime/stream/naruto/filme/film-2")
-        is None
+    assert autosync._numbers(f"{FILM}2") == (0, 2)
+    assert autosync._numbers("https://aniworld.to/anime/stream/naruto") is None
+
+
+@pytest.mark.parametrize("on_disk,status", [((), "queued"), ((0, 2), "up-to-date")])
+def test_an_announced_movie_is_handled(
+    monkeypatch, new_only, german_folder, on_disk, status
+):
+    _on_disk(monkeypatch, *([on_disk] if on_disk else []))
+    row = autosync._handle(
+        candidate(
+            german_folder,
+            {"German Dub"},
+            lang_folder="german-dub",
+            new_urls=[f"{FILM}2"],
+        ),
+        "VOE",
     )
+    assert row["status"] == status
 
 
 def test_only_the_announced_episode_is_queued(monkeypatch, new_only, german_folder):
@@ -625,7 +660,8 @@ class _FakeProvider:
         return _FakeSeries(self._title)
 
     def season_cls(self, url):
-        return SimpleNamespace(episodes=[], season_number=int(url.rsplit("-", 1)[1]))
+        number = 0 if url.endswith("/filme") else int(url.rsplit("-", 1)[1])
+        return SimpleNamespace(episodes=[], season_number=number)
 
     def episode_cls(self, url, season=None):
         season_number, number = autosync._numbers(url)

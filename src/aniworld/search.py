@@ -92,14 +92,41 @@ def random_anime():
         return None
 
 
-def query(keyword):
+def query(keyword, *, limit=None):
     """Return AniWorld series search results using the existing link format."""
-    response = GLOBAL_SESSION.get(SEARCH_URL, params={"term": keyword}, timeout=15)
-    response.raise_for_status()
-    return [
-        {**item, "link": item["url"].removeprefix(HOME_URL)}
-        for item in _parse_aniworld_cards(response.text)
-    ]
+    validate_limit(limit)
+    if limit == 0:
+        return []
+    results = {}
+    previous_html = None
+    # The plain search page only previews 6 shows; type=shows lists them all.
+    for page in range(1, MAX_PAGES + 1):
+        try:
+            response = GLOBAL_SESSION.get(
+                SEARCH_URL,
+                params={"term": keyword, "type": "shows", "page": page},
+                timeout=15,
+            )
+            response.raise_for_status()
+            html = response.text or ""
+        except Exception as exc:
+            if page == 1:
+                raise
+            logger.warning(
+                "AniWorld search page %s failed (%s)", page, type(exc).__name__
+            )
+            break
+        if html == previous_html:
+            break
+        previous_html = html
+        for item in _parse_aniworld_cards(html):
+            url = item["url"]
+            results.setdefault(url, {**item, "link": url.removeprefix(HOME_URL)})
+            if limit_reached(results, limit):
+                return list(results.values())
+        if not re.search(r'<a\b[^>]*\brel="next"', html):
+            break
+    return list(results.values())
 
 
 def _relevance_score(title: str, keyword: str) -> int:
@@ -528,16 +555,23 @@ def _extract_aniworld_shelf(html, section_id):
 
 
 def fetch_genres():
-    """Read the genre links published on the homepage."""
-    html = _fetch_homepage() or ""
-    genre_list = class_content(html, "ul", "v2-genres")
-    return _unique_genres(
-        re.findall(
-            r'<a\b[^>]*href="/genre/([^"/]+)"[^>]*>(.*?)</a>',
-            genre_list,
-            re.DOTALL,
+    """Read the genre chips listed on the search page."""
+    # The homepage shows only 11 genres; the search page chips list all of them.
+    response = GLOBAL_SESSION.get(SEARCH_URL, timeout=15)
+    response.raise_for_status()
+    genre_list = class_content(response.text, "ul", "search-chip-list")
+    return [
+        genre
+        for genre in _unique_genres(
+            re.findall(
+                r'<a\b[^>]*href="/genre/([^"/]+)"[^>]*>(.*?)</a>',
+                genre_list,
+                re.DOTALL,
+            )
         )
-    )
+        # These chips are audio/subtitle languages, not genres.
+        if genre["slug"] not in {"ger", "gersub", "engsub"}
+    ]
 
 
 def fetch_genre_animes(slug, page=1, *, limit=None):
@@ -584,10 +618,7 @@ def query_aniworld(keyword="", *, genre=None, limit=None):
             page += 1
     if not keyword.strip():
         return []
-    results = query(keyword) or []
-    if isinstance(results, dict):
-        results = [results]
-    return limit_results(results, limit)
+    return query(keyword, limit=limit)
 
 
 def fetch_new_animes():
@@ -609,7 +640,14 @@ def fetch_popular_animes():
     html = _fetch_homepage()
     if html is None:
         return None
-    return _extract_aniworld_shelf(html, "v2-trending-title")
+    # The shelf has four rankings (now, today, week, month); "now" is the default tab.
+    now = re.search(
+        r'<div\b[^>]*\bid="v2-rank-now"(.*?)(?=<div\b[^>]*\bid="v2-rank-|</section>)',
+        html,
+        re.DOTALL,
+    )
+    # A missing tab is a failed fetch for the browse cache, not an empty ranking.
+    return _parse_aniworld_cards(now[1]) if now else None
 
 
 @_cache_homepage
