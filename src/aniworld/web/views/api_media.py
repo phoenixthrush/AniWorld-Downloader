@@ -18,6 +18,10 @@ from ...config import CA_CERT_BUNDLE, DEFAULT_USER_AGENT, GLOBAL_SESSION
 from ...extractors.provider.hanime_tv import fetch_hanime_trending
 from ...logger import get_logger
 from ...models.common import clean_title
+from ...models.filmpalast_to.episode import (
+    EPISODE_TITLE_SUFFIX,
+    series_by_url,
+)
 from ...models.mangafire_to.series import _get as get_mangafire
 from ...models.moflix_stream.http import MoflixError
 from ...providers import normalize_url, resolve_provider
@@ -115,12 +119,28 @@ def search():
                 }
                 for item in sitesearch.search(site, keyword, raise_errors=True)
             ]
+            if site == "filmpalast":
+                results = _one_per_show(results)
     except MoflixError as exc:
         return jsonify({"error": str(exc)}), 502
     except Exception as exc:
         logger.warning("Search on %s failed (%s)", site, type(exc).__name__)
         return jsonify({"error": f"Search on {site} failed. Please try again."}), 502
     return jsonify({"results": results})
+
+
+def _one_per_show(results):
+    """FilmPalast finds single episodes, each page opens the whole series."""
+    episodes = series_by_url(result["url"] for result in results)
+    shows = {}
+    for result in results:
+        episode = episodes.get(result["url"])
+        if episode:
+            title = EPISODE_TITLE_SUFFIX.sub("", result["title"])
+            result = {**result, "title": title}
+        key = ("series", episode.show) if episode else ("film", result["url"])
+        shows.setdefault(key, result)
+    return list(shows.values())
 
 
 def _search_hanime(keyword):
@@ -180,7 +200,11 @@ def series():
         found = _series_model(provider, url)
         return jsonify(
             {
-                "title": found.title,
+                "title": (
+                    found.series_title
+                    if provider.name == "FilmPalast" and found.is_series
+                    else found.title
+                ),
                 "poster_url": media.proxy_image(
                     media.absolute_poster(getattr(found, "poster_url", ""), url)
                 ),
@@ -299,7 +323,7 @@ def seasons():
 
 
 def _single_page_seasons(provider, url):
-    """MegaKino serials list every episode on one page, surface them as one season."""
+    """Group episodes listed directly on a title page, or return a single film."""
     # Serials also sit under genre paths (/drama/...), so only the page can tell.
     if provider.name == "MegaKino":
         try:
@@ -316,6 +340,23 @@ def _single_page_seasons(provider, url):
         except Exception as exc:
             logger.warning("MegaKino series detection failed (%s)", type(exc).__name__)
             return None
+
+    if provider.name == "FilmPalast":
+        episode = provider.episode_cls(url=url)
+        if episode.is_series:
+            # Every episode page links all others, the first one stands for its season.
+            found = {}
+            for entry in episode.series_episodes:
+                found.setdefault(entry.season, []).append(entry.url)
+            return [
+                {
+                    "url": urls[0],
+                    "season_number": number,
+                    "episode_count": len(urls),
+                    "are_movies": False,
+                }
+                for number, urls in found.items()
+            ]
 
     return [{"url": url, "season_number": 1, "episode_count": 1, "are_movies": True}]
 
@@ -346,20 +387,43 @@ def episodes():
         return jsonify({"error": str(exc)}), 500
 
 
+def _episode_row(url, number, languages, title=None):
+    return {
+        "url": url,
+        "episode_number": number,
+        "title_de": "",
+        "title_en": f"Episode {number}" if title is None else title,
+        "downloaded": False,
+        "available_languages": languages,
+    }
+
+
 def _single_page_episodes(provider, url):
     episode = provider.episode_cls(url=url, selected_language="German Dub")
 
     if provider.name == "MegaKino" and episode.is_series:
         return [
-            {
-                "url": f"{url}#mkep={entry['number']}",
-                "episode_number": entry["number"],
-                "title_de": "",
-                "title_en": entry["label"] or f"Episode {entry['number']}",
-                "downloaded": False,
-                "available_languages": ["German Dub"] if entry["providers"] else [],
-            }
+            _episode_row(
+                f"{url}#mkep={entry['number']}",
+                entry["number"],
+                ["German Dub"] if entry["providers"] else [],
+                entry["label"] or None,
+            )
             for entry in episode.series_episodes
+        ]
+
+    if provider.name == "FilmPalast" and episode.is_series:
+        # Only the current page lists its players. Leave the others unlabelled
+        # rather than making an extra request for every linked episode.
+        languages = media.language_labels(episode.provider_data)
+        return [
+            _episode_row(
+                entry.url,
+                entry.number,
+                languages if entry.url == episode.current_episode.url else [],
+            )
+            for entry in episode.series_episodes
+            if entry.season == episode.season_number
         ]
 
     try:
@@ -368,17 +432,8 @@ def _single_page_episodes(provider, url):
         logger.warning("%s language detection failed: %s", provider.name, exc)
         languages = ["German Dub"]
 
-    return [
-        {
-            "url": url,
-            "episode_number": 1,
-            "title_de": "",
-            "title_en": getattr(episode, "title_cleaned", None)
-            or getattr(episode, "title", ""),
-            "downloaded": False,
-            "available_languages": languages,
-        }
-    ]
+    title = getattr(episode, "title_cleaned", None) or getattr(episode, "title", "")
+    return [_episode_row(url, 1, languages, title)]
 
 
 def _resolve_series(provider, url, series_url):

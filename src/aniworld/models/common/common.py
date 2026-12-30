@@ -100,7 +100,9 @@ def _prepare_resolution_naming(self):
 
     marker = "__ANIWORLD_RESOLUTION__"
     _set_naming_resolution(self, marker)
-    patterns = [self._episode_path, *getattr(self, "_legacy_episode_paths", ())]
+    patterns = [self._episode_path]
+    if hasattr(self, "_legacy_episode_paths"):
+        patterns.extend(self._legacy_episode_paths(self._episode_path.suffix))
     if getattr(self, "season_episode_number", None) is not None:
         from .naming import legacy_numbered_episode_paths, numbered_episode_path
 

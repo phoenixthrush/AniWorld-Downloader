@@ -1,8 +1,8 @@
 import os
 import re
 from html import unescape
-from pathlib import Path
-from urllib.parse import urlparse
+from typing import NamedTuple
+from urllib.parse import urljoin, urlparse
 
 from niquests.exceptions import HTTPError
 
@@ -16,7 +16,7 @@ try:
         logger,
     )
     from ...extractors.provider.vixeo import is_vixeo_embed_url
-    from ..common import ProviderData, check_downloaded, movie_folder_enabled
+    from ..common import ProviderData, check_downloaded
     from ..common.common import clean_title
     from ..common.common import (
         download as episode_download,
@@ -27,10 +27,13 @@ try:
     from ..common.common import (
         watch as episode_watch,
     )
-    from ..common.extraction import require_provider_link, resolve_stream_url
+    from ..common.extraction import (
+        links_by_class,
+        require_provider_link,
+        resolve_stream_url,
+    )
     from ..common.http import get_html
-    from ..common.naming import naming_extension
-    from ..common.paths import resolve_download_path
+    from ..common.naming import TemplateEpisodePaths
     from ..common.provider_map import host_to_provider
 except ImportError:
     from aniworld.config import (
@@ -46,7 +49,6 @@ except ImportError:
         ProviderData,
         check_downloaded,
         clean_title,
-        movie_folder_enabled,
     )
     from aniworld.models.common import (
         download as episode_download,
@@ -58,21 +60,78 @@ except ImportError:
         watch as episode_watch,
     )
     from aniworld.models.common.extraction import (
+        links_by_class,
         require_provider_link,
         resolve_stream_url,
     )
     from aniworld.models.common.http import get_html
-    from aniworld.models.common.naming import naming_extension
-    from aniworld.models.common.paths import resolve_download_path
+    from aniworld.models.common.naming import TemplateEpisodePaths
     from aniworld.models.common.provider_map import host_to_provider
 
 FILMPALAST_EPISODE_PATTERN = re.compile(r"^https?://(?:www\.)?filmpalast\.to/stream/.+")
 ENGLISH_SLUG_SUFFIX = re.compile(r"-(?:english|englisch)$", re.IGNORECASE)
 YEAR_SLUG_SUFFIX = r"-(?:19|20)\d\d"
+# Every episode of a series has its own page: "arcane-s02e09", in rare cases
+# "narcoss01e10-189". A double episode counts as its first: "extant-s01e07e8".
+EPISODE_SLUG_SUFFIX = re.compile(r"-?s(\d+)e(\d+)(?:-?e\d+)?(?:-\d+)?$", re.IGNORECASE)
+_ENGLISH = r"\s*(?:english|englisch)\s*"
+_ENGLISH_LABEL = rf"(?:\({_ENGLISH}\)|\[{_ENGLISH}\]|\*{_ENGLISH}\*|\s[-–]{_ENGLISH})"
+# Cards cut long titles, which can leave "… S" or "… S03".
+EPISODE_TITLE_SUFFIX = re.compile(
+    rf"\s+S\d*(?:\s*E\d*|\s*E\d+-?E\d*)?(?:\s*{_ENGLISH_LABEL})?$", re.IGNORECASE
+)
+
+
+class _SeriesEpisode(NamedTuple):
+    url: str
+    show: str
+    season: int
+    number: int
+    compact: bool
+
+
+def _parse_series_episode(url):
+    """Keep the full episode slug, including double releases and legacy IDs."""
+    page = re.fullmatch(
+        r"https?://(?:www\.)?filmpalast\.to/stream/([^/?#\s]+)/?", url, re.IGNORECASE
+    )
+    if not page:
+        return None
+    slug = page[1]
+    match = EPISODE_SLUG_SUFFIX.search(slug)
+    if not match or not match.start():
+        return None
+    return _SeriesEpisode(
+        f"https://filmpalast.to/stream/{slug}",
+        slug[: match.start()].casefold(),
+        int(match[1]),
+        int(match[2]),
+        not match[0].startswith("-"),
+    )
+
+
+def series_by_url(urls):
+    """Group compact legacy slugs only when the normal spelling is unambiguous."""
+    episodes = {}
+    spellings = {}
+    for url in urls:
+        entry = _parse_series_episode(url)
+        if entry:
+            episodes[url] = entry
+            if not entry.compact:
+                key = entry.show.replace("-", "")
+                spellings.setdefault(key, set()).add(entry.show)
+
+    for url, entry in episodes.items():
+        matches = spellings.get(entry.show, ())
+        if entry.compact and len(matches) == 1:
+            (show,) = matches
+            episodes[url] = entry._replace(show=show)
+    return episodes
 
 
 # TODO: update docstring with actual properties and methods of this class, and example values
-class FilmPalastEpisode:
+class FilmPalastEpisode(TemplateEpisodePaths):
     """
     Represents a single episode of an FilmPalast series.
 
@@ -133,6 +192,7 @@ class FilmPalastEpisode:
             raise ValueError(f"Invalid FilmPalast episode URL: {url}")
 
         self.url = url
+        self.current_episode = _parse_series_episode(url)
         self.__title_de = None
         self.__user_watched = None
         self.__release_year = None
@@ -144,7 +204,7 @@ class FilmPalastEpisode:
         self.__actors = None
         self.__imdb_rating = None
 
-        self.__selected_path_param = selected_path
+        super().__init__(selected_path)
         self.__selected_language_param = selected_language
         self.__selected_provider_param = selected_provider
 
@@ -153,21 +213,11 @@ class FilmPalastEpisode:
         self.__counterpart = None
         self.__counterpart_loaded = False
 
-        self.__selected_path = None
         self.__selected_language = None
         self.__selected_provider = None
 
         self.__redirect_url = None
         self.__provider_url = None
-
-        # https://jellyfin.org/docs/general/server/media/shows/#organization
-        self.__base_folder = None
-        self.__folder_path = None
-        self.__file_name = None
-        self.__file_extension = None
-        self.__episode_path = None
-
-        self.__is_downloaded = None
 
         self.__html = None
 
@@ -262,6 +312,40 @@ class FilmPalastEpisode:
         return self.__provider_data
 
     @property
+    def is_series(self):
+        return self.current_episode is not None
+
+    @property
+    def season_number(self):
+        return self.current_episode.season if self.current_episode else None
+
+    @property
+    def episode_number(self):
+        return self.current_episode.number if self.current_episode else None
+
+    @property
+    def series_title(self):
+        """The title without the episode, or None for a film."""
+        return EPISODE_TITLE_SUFFIX.sub("", self.title) if self.is_series else None
+
+    @property
+    def series_episodes(self):
+        """Include the selected page even when it appears as text instead of a link."""
+        current = self.current_episode
+        if not current:
+            return []
+        urls = [current.url]
+        for href in links_by_class(self._html, "getStaffelStream"):
+            try:
+                urls.append(urljoin(current.url, href))
+            except ValueError:
+                continue
+        entries = series_by_url(urls)
+        show = entries[current.url].show
+        episodes = {e.url: e for e in entries.values() if e.show == show}
+        return sorted(episodes.values(), key=lambda entry: (entry.season, entry.number))
+
+    @property
     def counterpart(self):
         """The same film's page in the other dub, or None.
 
@@ -272,24 +356,6 @@ class FilmPalastEpisode:
             self.__counterpart = self.__find_counterpart()
             self.__counterpart_loaded = True
         return self.__counterpart
-
-    @property
-    def selected_path(self):
-        if self.__selected_path is None:
-            self.__selected_path = str(
-                resolve_download_path(self.__selected_path_param)
-            )
-        return self.__selected_path
-
-    @selected_path.setter
-    def selected_path(self, value):
-        self.__selected_path_param = value
-        self.__selected_path = None
-        self.__is_downloaded = None
-        self.__base_folder = None
-        self.__folder_path = None
-        self.__episode_path = None
-        self.__file_name = None
 
     @property
     def selected_language(self):
@@ -306,11 +372,7 @@ class FilmPalastEpisode:
         self.__selected_language = None
         self.__redirect_url = None
         self.__provider_url = None
-        self.__is_downloaded = None
-        self.__base_folder = None
-        self.__folder_path = None
-        self.__episode_path = None
-        self.__file_name = None
+        self._reset_episode_path()
 
     @property
     def selected_provider(self):
@@ -393,7 +455,7 @@ class FilmPalastEpisode:
         else:
             alternate = f"{base} {'ENGLISH' if english else 'GERMAN'}{year}"
         for candidate in (name, alternate):
-            path = self._movie_folder(candidate) / f"{candidate}.{self._file_extension}"
+            path = self._movie_path(candidate)
             if not path.is_file():
                 continue
             existing = check_downloaded(path)
@@ -405,49 +467,22 @@ class FilmPalastEpisode:
                 raise FileExistsError(f"Cannot safely reuse {path} for {code} audio")
         return preferred
 
-    def _movie_folder(self, name):
-        root = Path(self.selected_path)
-        return root / name if movie_folder_enabled() else root
+    @property
+    def _episode_source_url(self):
+        return self.current_episode.url if self.current_episode else None
 
     @property
-    def _base_folder(self):
-        if self.__base_folder is None:
-            self.__base_folder = self._movie_folder(self._file_name)
-        return self.__base_folder
+    def _new_episode_path(self):
+        if not self.is_series:
+            return self._movie_path(self._movie_basename)
+        # A season's release year can differ from the show's first year.
+        return self._template_path(
+            self.series_title, season=self.season_number, episode=self.episode_number
+        )
 
-    @property
-    def _folder_path(self):
-        if self.__folder_path is None:
-            self.__folder_path = self._base_folder
-        return self.__folder_path
-
-    @property
-    def _file_name(self):
-        if self.__file_name is None:
-            self.__file_name = self._movie_basename
-        return self.__file_name
-
-    @property
-    def _file_extension(self):
-        if self.__file_extension is None:
-            self.__file_extension = naming_extension()
-        return self.__file_extension
-
-    @property
-    def _episode_path(self):
-        if self.__episode_path is None:
-            self.__episode_path = (
-                self._folder_path / f"{self._file_name}.{self._file_extension}"
-            )
-        return self.__episode_path
-
-    # END
-
-    @property
-    def is_downloaded(self):
-        if self.__is_downloaded is None:
-            self.__is_downloaded = check_downloaded(self._episode_path)
-        return self.__is_downloaded
+    def _legacy_episode_paths(self, suffix):
+        # Episodes used to be saved like films. Never move an old download.
+        return [self._movie_path(self._playback_title)] if self.is_series else []
 
     @property
     def _html(self):
@@ -531,6 +566,9 @@ class FilmPalastEpisode:
             self.__imdb_rating = float(match.group(1))
 
     def __find_counterpart(self):
+        # Only films have a known pairing between separate dub pages.
+        if self.is_series:
+            return None
         # A remake's normal page can carry its year: "shelter-2026" belongs to
         # "shelter-english", sometimes with the year before the listed one.
         url = self.url.rstrip("/")
@@ -611,10 +649,8 @@ class FilmPalastEpisode:
 
     @property
     def _has_english_label(self):
-        title = (self.title_de or "").casefold()
-        label = r"\s*(?:english|englisch)\s*"
         return bool(
-            re.search(rf"(?:\({label}\)|\[{label}\]|\*{label}\*|\s[-–]{label})$", title)
+            re.search(rf"{_ENGLISH_LABEL}$", self.title_de or "", re.IGNORECASE)
         )
 
     @property
