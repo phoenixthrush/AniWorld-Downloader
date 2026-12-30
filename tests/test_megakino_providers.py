@@ -290,3 +290,139 @@ def test_web_seasons_show_the_season_number(monkeypatch):
     url = serial(monkeypatch, "Hijack - 2 Staffel")
     seasons = api_media._single_page_seasons(resolve_provider(url), url)
     assert [(s["season_number"], s["episode_count"]) for s in seasons] == [(2, 1)]
+
+
+@pytest.fixture
+def serial_download(monkeypatch):
+    """Stand in for the provider and FFmpeg, preserving the actual output comment."""
+    url = serial(
+        monkeypatch, "Nemesis", "https://megakino.example/drama/301-nemesis.html"
+    )
+    monkeypatch.setattr(
+        common.DependencyManager, "fetch_binary", lambda self, name: name
+    )
+    monkeypatch.setattr(
+        MegaKinoEpisode, "provider_attempt_order", lambda self: ("VOE",)
+    )
+    monkeypatch.setattr(MegaKinoEpisode, "stream_url", "https://example.test/stream")
+    transfers = []
+
+    def download(stream_url, temp, inputs, headers, metadata, *args):
+        transfers.append(temp)
+        temp.write_text(metadata.get("metadata", "").removeprefix("comment="))
+
+    def probe(path):
+        return {
+            "format": {"tags": {"COMMENT": path.read_text()}},
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio", "tags": {"language": "deu"}},
+            ],
+        }
+
+    monkeypatch.setattr(common, "_download_full_stream", download)
+    monkeypatch.setattr(common.ffmpeg, "probe", probe)
+    return url, transfers
+
+
+def test_serial_download_records_page_and_episode_and_survives_domain_change(
+    serial_download,
+):
+    url, transfers = serial_download
+    first = MegaKinoEpisode(url)
+    first.download()
+    assert first._episode_path.read_text() == f"aniworld_episode_url={url}#mkep=1"
+
+    mirror = "https://megakino23.example/serials/301-nemesis-staffel-1.html#mkep=1"
+    MegaKinoEpisode(mirror).download()
+    assert len(transfers) == 1
+
+
+@pytest.mark.parametrize(
+    "other, template",
+    [
+        ("482-nemesis.html#mkep=1", None),
+        ("301-nemesis.html#mkep=2", "{title}/Season {season}/{title}.mkv"),
+    ],
+)
+def test_serial_collision_cannot_skip_or_modify_a_different_episode(
+    monkeypatch, serial_download, other, template
+):
+    url, transfers = serial_download
+    if template:
+        monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", template)
+    first = MegaKinoEpisode(url)
+    first.download()
+    path = first._episode_path
+    original = path.read_bytes()
+    second = MegaKinoEpisode(f"https://megakino.example/drama/{other}")
+    assert second._episode_path == path
+    with pytest.raises(ValueError, match="source conflict"):
+        second.download()
+    assert len(transfers) == 1
+    assert path.read_bytes() == original
+
+
+def test_serial_file_replaced_during_probe_cannot_be_skipped(
+    monkeypatch, serial_download
+):
+    url, transfers = serial_download
+    episode = MegaKinoEpisode(url)
+    episode.download()
+    check = common.check_downloaded
+
+    def replace_before_probe(path):
+        path.write_text(f"aniworld_episode_url={url}#mkep=22")
+        return check(path)
+
+    monkeypatch.setattr(common, "check_downloaded", replace_before_probe)
+    with pytest.raises(ValueError, match="source conflict"):
+        episode.download()
+    assert len(transfers) == 1
+
+
+def test_serial_conflict_during_transfer_stops_before_muxing(
+    monkeypatch, serial_download
+):
+    url, transfers = serial_download
+    episode = MegaKinoEpisode(url)
+    path = episode._episode_path
+    download = common._download_full_stream
+
+    def concurrent_download(*args):
+        download(*args)
+        path.write_bytes(b"another download")
+
+    monkeypatch.setattr(common, "_download_full_stream", concurrent_download)
+    monkeypatch.setattr(
+        common,
+        "_run_ffmpeg_with_progress",
+        lambda *a, **kw: pytest.fail("unexpected mux"),
+    )
+    with pytest.raises(ValueError, match="source conflict"):
+        episode.download()
+    assert len(transfers) == 1
+    assert not transfers[0].exists()
+    assert path.read_bytes() == b"another download"
+
+
+@pytest.mark.parametrize(
+    "comment",
+    ["", "aniworld_episode_url=https://megakino.example/drama/301-nemesis.html"],
+)
+def test_unverified_legacy_file_is_preserved(
+    monkeypatch, serial_download, downloads, comment
+):
+    url, transfers = serial_download
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "{title} ({year})/Season {season}/{title} S{season}E{episode} {resolution}.mkv",
+    )
+    monkeypatch.setattr(common, "_read_container_resolution", lambda path: "1080p")
+    old = downloads / "Nemesis (2023)/Season 01/Nemesis S01E001 1080p.mkv"
+    old.parent.mkdir(parents=True)
+    old.write_text(comment)
+    with pytest.raises(ValueError, match="source conflict"):
+        MegaKinoEpisode(url).download()
+    assert old.read_text() == comment
+    assert not transfers

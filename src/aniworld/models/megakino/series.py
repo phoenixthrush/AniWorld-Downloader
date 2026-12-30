@@ -1045,6 +1045,13 @@ class MegaKinoEpisode:
         return self._episode_path.suffix.lstrip(".")
 
     @property
+    def _episode_source_url(self):
+        """Restore the selector stripped from the page URL before fetching it."""
+        if self.is_series:
+            return f"{self.url}#mkep={self.__episode_index or 1}"
+        return None
+
+    @property
     def _episode_path(self):
         if self.__episode_path is None:
             path = self.__new_path
