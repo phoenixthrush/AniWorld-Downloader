@@ -5,24 +5,40 @@ from html.parser import HTMLParser
 from ...config import Audio, Subtitles
 
 
-class _PlayerButtonParser(HTMLParser):
-    def __init__(self):
+class _TagParser(HTMLParser):
+    def __init__(self, tag):
         super().__init__()
-        self.buttons = []
+        self.tag = tag
+        self.matches = []
 
     def handle_starttag(self, tag, attrs):
-        if tag != "button":
-            return
-        attributes = dict(attrs)
-        if attributes.get("data-play-url") and attributes.get("data-provider-name"):
-            self.buttons.append(attributes)
+        if tag == self.tag:
+            self.matches.append(dict(attrs))
+
+
+def _tag_attributes(html, tag):
+    parser = _TagParser(tag)
+    parser.feed(html)
+    parser.close()
+    return parser.matches
+
+
+def links_by_class(html, class_name):
+    """Extract navigation links regardless of quoting and attribute order."""
+    return [
+        attrs["href"]
+        for attrs in _tag_attributes(html, "a")
+        if attrs.get("href") and class_name in (attrs.get("class") or "").split()
+    ]
 
 
 def player_buttons(html):
     """Read each hoster's link and attributes from its own button."""
-    parser = _PlayerButtonParser()
-    parser.feed(html)
-    return parser.buttons
+    return [
+        attrs
+        for attrs in _tag_attributes(html, "button")
+        if attrs.get("data-play-url") and attrs.get("data-provider-name")
+    ]
 
 
 def require_provider_link(episode):

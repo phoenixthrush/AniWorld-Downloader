@@ -329,36 +329,15 @@ def test_web_seasons_show_the_season_number(monkeypatch):
 
 
 @pytest.fixture
-def serial_download(monkeypatch):
-    """Stand in for the provider and FFmpeg, preserving the actual output comment."""
+def serial_download(monkeypatch, episode_transfers):
     url = serial(
         monkeypatch, "Nemesis", "https://megakino.example/drama/301-nemesis.html"
-    )
-    monkeypatch.setattr(
-        common.DependencyManager, "fetch_binary", lambda self, name: name
     )
     monkeypatch.setattr(
         MegaKinoEpisode, "provider_attempt_order", lambda self: ("VOE",)
     )
     monkeypatch.setattr(MegaKinoEpisode, "stream_url", "https://example.test/stream")
-    transfers = []
-
-    def download(stream_url, temp, inputs, headers, metadata, *args):
-        transfers.append(temp)
-        temp.write_text(metadata.get("metadata", "").removeprefix("comment="))
-
-    def probe(path):
-        return {
-            "format": {"tags": {"COMMENT": path.read_text()}},
-            "streams": [
-                {"codec_type": "video"},
-                {"codec_type": "audio", "tags": {"language": "deu"}},
-            ],
-        }
-
-    monkeypatch.setattr(common, "_download_full_stream", download)
-    monkeypatch.setattr(common.ffmpeg, "probe", probe)
-    return url, transfers
+    return url, episode_transfers
 
 
 def test_serial_download_records_page_and_episode_and_survives_domain_change(

@@ -11,14 +11,12 @@ try:
     from ...config import (
         GLOBAL_SESSION,
         MEGAKINO_SERIES_PATTERN,
-        NAMING_TEMPLATE,
         Audio,
         Subtitles,
         build_provider_attempt_order,
         logger,
     )
     from ..common import ProviderData, clean_title
-    from ..common.common import check_downloaded, movie_folder_enabled
     from ..common.common import (
         download as episode_download,
     )
@@ -29,14 +27,12 @@ try:
         watch as episode_watch,
     )
     from ..common.extraction import require_provider_link, resolve_stream_url
-    from ..common.naming import template_path
-    from ..common.paths import resolve_download_path
+    from ..common.naming import TemplateEpisodePaths, naming_template
     from ..common.provider_map import host_to_provider
 except ImportError:
     from aniworld.config import (
         GLOBAL_SESSION,
         MEGAKINO_SERIES_PATTERN,
-        NAMING_TEMPLATE,
         Audio,
         Subtitles,
         build_provider_attempt_order,
@@ -44,9 +40,7 @@ except ImportError:
     )
     from aniworld.models.common import (
         ProviderData,
-        check_downloaded,
         clean_title,
-        movie_folder_enabled,
     )
     from aniworld.models.common import (
         download as episode_download,
@@ -61,8 +55,7 @@ except ImportError:
         require_provider_link,
         resolve_stream_url,
     )
-    from aniworld.models.common.naming import template_path
-    from aniworld.models.common.paths import resolve_download_path
+    from aniworld.models.common.naming import TemplateEpisodePaths, naming_template
     from aniworld.models.common.provider_map import host_to_provider
 
 # "Hijack - 2 Staffel" and "Hijack - Staffel 1", also misspelled as "Straffel",
@@ -86,7 +79,7 @@ def get_megakino_domain():
     return domain
 
 
-class MegaKinoEpisode:
+class MegaKinoEpisode(TemplateEpisodePaths):
     def __init__(
         self,
         url,
@@ -104,25 +97,18 @@ class MegaKinoEpisode:
         # movies / when no '#mkep=<n>' marker was given -> first episode).
         self.__episode_index = episode_index
 
-        self.__selected_path_param = selected_path
+        super().__init__(selected_path)
         self.__selected_language_param = selected_language
         self.__selected_provider_param = selected_provider
 
         self.__provider_data = None
         self.__series_episodes = None
 
-        self.__selected_path = None
         self.__selected_language = None
         self.__selected_provider = None
 
         self.__redirect_url = None
         self.__provider_url = None
-
-        # https://jellyfin.org/docs/general/server/media/shows/#organization
-        self.__base_folder = None
-        self.__episode_path = None
-
-        self.__is_downloaded = None
 
         ### Site extraction stuff below ###
 
@@ -902,22 +888,6 @@ class MegaKinoEpisode:
         raise ValueError(f"Unsupported MegaKino language selection: {language}")
 
     @property
-    def selected_path(self):
-        if self.__selected_path is None:
-            self.__selected_path = str(
-                resolve_download_path(self.__selected_path_param)
-            )
-        return self.__selected_path
-
-    @selected_path.setter
-    def selected_path(self, value):
-        self.__selected_path_param = value
-        self.__selected_path = None
-        self.__is_downloaded = None
-        self.__base_folder = None
-        self.__episode_path = None
-
-    @property
     def selected_language(self):
         if self.__selected_language is None:
             self.__selected_language = self._normalize_language(
@@ -932,9 +902,7 @@ class MegaKinoEpisode:
         self.__selected_language = None
         self.__redirect_url = None
         self.__provider_url = None
-        self.__is_downloaded = None
-        self.__base_folder = None
-        self.__episode_path = None
+        self._reset_episode_path()
 
     @property
     def selected_provider(self):
@@ -1010,41 +978,6 @@ class MegaKinoEpisode:
         return resolve_stream_url(self)
 
     @property
-    def _legacy_base_folder(self):
-        if self.__base_folder is None:
-            if self.is_series:
-                # Keep a serial's episodes together in a title folder; the year
-                # is often absent on serial pages, so it is left out.
-                folder_name = clean_title(
-                    self.title_cleaned or self.title or "MegaKino"
-                )
-                self.__base_folder = Path(self.selected_path) / folder_name
-            elif movie_folder_enabled():
-                folder_name = f"{self.title_cleaned} ({self.release_year})"
-                self.__base_folder = Path(self.selected_path) / folder_name
-            else:
-                self.__base_folder = Path(self.selected_path)
-        return self.__base_folder
-
-    @property
-    def _base_folder(self):
-        root = Path(self.selected_path)
-        relative = self._episode_path.relative_to(root)
-        return root / relative.parts[0] if len(relative.parts) > 1 else root
-
-    @property
-    def _folder_path(self):
-        return self._episode_path.parent
-
-    @property
-    def _file_name(self):
-        return self._episode_path.stem
-
-    @property
-    def _file_extension(self):
-        return self._episode_path.suffix.lstrip(".")
-
-    @property
     def _episode_source_url(self):
         """Restore the selector stripped from the page URL before fetching it."""
         if self.is_series:
@@ -1052,72 +985,41 @@ class MegaKinoEpisode:
         return None
 
     @property
-    def _episode_path(self):
-        if self.__episode_path is None:
-            path = self.__new_path
-            # Keep old downloads in place; new downloads use the full template.
-            self.__episode_path = next(
-                (file for file in (path, *self._legacy_episode_paths) if file.exists()),
-                path,
-            )
-        return self.__episode_path
-
-    @property
-    def __new_path(self):
+    def _new_episode_path(self):
         if not self.is_series:
-            return self.__template_path(self.title_cleaned, self.release_year, "")
-        # The year is left out: the site gives the year of the season, of the
-        # show or none, which would split a show into several folders.
+            return self._template_path(self.title_cleaned, year=self.release_year)
         return self.__show_path(self.season_number)
 
     def __show_path(self, season):
-        template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-        if not re.search(r"\{season\b|%season%", template):
-            # Only the page's own title and year keep the seasons apart then.
-            return self.__template_path(self.title_cleaned, self.release_year, "")
-        show = _SEASON_SUFFIX.sub("", self.title_cleaned or "")
-        return self.__template_path(show, "", f"{season:02d}")
-
-    @property
-    def _legacy_episode_paths(self):
-        """Where older versions saved this video."""
-        folder = self._legacy_base_folder
-        extension = self.__new_path.suffix
-        if not self.is_series:
-            return [folder / f"{self.title_cleaned} ({self.release_year}){extension}"]
         number = self.__episode_index or 1
-        paths = [folder / f"{self.title_cleaned} - E{number:02d}{extension}"]
+        if not re.search(r"\{season\b|%season%", naming_template()):
+            # Only the page's own title and year keep the seasons apart then.
+            return self._template_path(
+                self.title_cleaned, year=self.release_year, episode=number
+            )
+        # The site sometimes gives each season a different year.
+        show = _SEASON_SUFFIX.sub("", self.title_cleaned or "")
+        return self._template_path(show, season=season, episode=number)
+
+    def _legacy_episode_paths(self, suffix):
+        """Where older versions saved this video."""
+        if not self.is_series:
+            return [
+                self._movie_path(f"{self.title_cleaned} ({self.release_year})", suffix)
+            ]
+        folder = Path(self.selected_path) / clean_title(
+            self.title_cleaned or self.title or "MegaKino"
+        )
+        number = self.__episode_index or 1
+        paths = [folder / f"{self.title_cleaned} - E{number:02d}{suffix}"]
         # Every season used to be its own show with a season 01. Without a season
         # or year in its name that is the path of the real season 1.
-        old = self.__template_path(self.title_cleaned, self.release_year, "01")
+        old = self._template_path(
+            self.title_cleaned, year=self.release_year, season=1, episode=number
+        )
         if self.season_number == 1 or old != self.__show_path(1):
             paths.insert(0, old)
         return paths
-
-    def __template_path(self, title, year, season):
-        return template_path(
-            self.selected_path,
-            os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE),
-            {
-                "title": title,
-                "year": year,
-                "imdbid": "",
-                "season": season,
-                "episode": f"{(self.__episode_index or 1):03d}"
-                if self.is_series
-                else "",
-                "language": self.selected_language,
-                "resolution": getattr(self, "_resolution", "unknown"),
-            },
-            is_series=self.is_series,
-            movie_folder=movie_folder_enabled(),
-        )
-
-    @property
-    def is_downloaded(self):
-        if self.__is_downloaded is None:
-            self.__is_downloaded = check_downloaded(self._episode_path)
-        return self.__is_downloaded
 
     # -----------------------------
     # PUBLIC METHODS

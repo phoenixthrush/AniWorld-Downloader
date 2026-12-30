@@ -5,13 +5,14 @@ import re
 from pathlib import Path
 
 from ...config import NAMING_TEMPLATE
-from .common import clean_title
+from .common import check_downloaded, clean_title, movie_folder_enabled
 from .numbering import (
     downloaded_episode_owners,
     episode_file_matches_source,
     season_episode_context,
     season_episode_numbers_enabled,
 )
+from .paths import resolve_download_path
 
 
 def unquote_template(template):
@@ -151,3 +152,97 @@ def template_path(root, template, values, *, is_series, movie_folder=True):
         raise ValueError("Naming template does not produce a filename")
     path = Path(root).expanduser().joinpath(*formatted)
     return path if extension else Path(f"{path}.mkv")
+
+
+class TemplateEpisodePaths:
+    """Shared destinations for models with series templates and legacy files.
+
+    Implement _new_episode_path and optionally _legacy_episode_paths. Path lookup
+    never modifies a file. Models that require a source match supply
+    _episode_source_url for the shared downloader to tag and verify.
+    """
+
+    def __init__(self, selected_path):
+        self.selected_path = selected_path
+
+    @property
+    def selected_path(self):
+        if self.__selected_path is None:
+            self.__selected_path = str(
+                resolve_download_path(self.__selected_path_param)
+            )
+        return self.__selected_path
+
+    @selected_path.setter
+    def selected_path(self, value):
+        self.__selected_path_param = value
+        self.__selected_path = None
+        self._reset_episode_path()
+
+    def _reset_episode_path(self):
+        self.__episode_path = None
+        self.__is_downloaded = None
+
+    def _movie_folder(self, name):
+        root = Path(self.selected_path)
+        return root / name if movie_folder_enabled() else root
+
+    def _movie_path(self, name, suffix=None):
+        if suffix is None:
+            suffix = f".{naming_extension()}"
+        return self._movie_folder(name) / f"{name}{suffix}"
+
+    def _template_path(self, title, *, year=None, season=None, episode=None):
+        return template_path(
+            self.selected_path,
+            naming_template(),
+            {
+                "title": title,
+                "year": year,
+                "imdbid": "",
+                "season": f"{season:02d}" if season is not None else "",
+                "episode": f"{episode:03d}" if episode is not None else "",
+                "language": self.selected_language,
+                "resolution": getattr(self, "_resolution", "unknown"),
+            },
+            is_series=self.is_series,
+            movie_folder=movie_folder_enabled(),
+        )
+
+    def _legacy_episode_paths(self, suffix):
+        """Older file locations in preference order, with the rendered suffix."""
+        return ()
+
+    @property
+    def _episode_path(self):
+        if self.__episode_path is None:
+            path = self._new_episode_path
+            if not path.exists():
+                legacy = self._legacy_episode_paths(path.suffix)
+                path = next((p for p in legacy if p.exists()), path)
+            self.__episode_path = path
+        return self.__episode_path
+
+    @property
+    def _base_folder(self):
+        root = Path(self.selected_path)
+        relative = self._episode_path.relative_to(root)
+        return root / relative.parts[0] if len(relative.parts) > 1 else root
+
+    @property
+    def _folder_path(self):
+        return self._episode_path.parent
+
+    @property
+    def _file_name(self):
+        return self._episode_path.stem
+
+    @property
+    def _file_extension(self):
+        return self._episode_path.suffix.lstrip(".")
+
+    @property
+    def is_downloaded(self):
+        if self.__is_downloaded is None:
+            self.__is_downloaded = check_downloaded(self._episode_path)
+        return self.__is_downloaded

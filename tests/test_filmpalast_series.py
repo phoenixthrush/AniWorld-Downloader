@@ -107,6 +107,8 @@ def test_a_double_episode_is_saved_as_its_first(
     "title, show",
     [
         ("Extant S01E07E8", "Extant"),
+        ("Extant S01E07E8 *ENGLISH*", "Extant"),
+        ("Demo S02E03 (Englisch)", "Demo"),
         ("Extant S01E07E", "Extant"),
         ("Das Haus am See", "Das Haus am See"),
     ],
@@ -162,3 +164,140 @@ def test_web_search_shows_a_series_once():
         "Arcane",
         "Der Dunkle Kristall: Ära des Widerstands",
     ]
+
+
+@pytest.fixture
+def transfers(monkeypatch, episode_transfers):
+    monkeypatch.setattr(FilmPalastEpisode, "stream_url", "https://example.test/stream")
+    return episode_transfers
+
+
+@pytest.mark.parametrize(
+    "first, second, template",
+    [
+        ("demo-s01e01", "demo-s02e01", "{title}/{title} E{episode}.mkv"),
+        ("demo-s01e01", "demo-s01e02", "{title}/{title} S{season}.mkv"),
+        ("demo-s01e01", "demo-2026-s01e01", None),
+        ("demo-s01e07e8", "demo-s01e07", None),
+    ],
+)
+def test_collisions_preserve_the_first_episode(
+    page, transfers, monkeypatch, first, second, template
+):
+    if template:
+        monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", template)
+    url = page(first, "Demo " + first.split("-")[-1].upper())
+    episode = FilmPalastEpisode(url)
+    episode.download()
+    path = episode._episode_path
+    assert path.read_text() == f"aniworld_episode_url={url}"
+    FilmPalastEpisode(url.replace("https://", "http://www.") + "/").download()
+
+    other = FilmPalastEpisode(page(second, "Demo " + second.split("-")[-1].upper()))
+    assert other._episode_path == path
+    with pytest.raises(ValueError, match="source conflict"):
+        other.download()
+    assert len(transfers) == 1
+    assert path.read_text() == f"aniworld_episode_url={url}"
+
+
+@pytest.mark.parametrize("source", ["arcane-s02e09", "arcane-s02e08", None])
+def test_legacy_reuse_requires_a_matching_source(page, transfers, downloads, source):
+    url = page("arcane-s02e09", "Arcane S02E09")
+    old = downloads / "Arcane S02E09 (2021)" / "Arcane S02E09 (2021).mkv"
+    old.parent.mkdir()
+    comment = f"aniworld_episode_url={BASE}{source}" if source else ""
+    old.write_text(comment)
+    episode = FilmPalastEpisode(url)
+    assert episode._episode_path == old
+    if source == "arcane-s02e09":
+        episode.download()
+    else:
+        with pytest.raises(ValueError, match="source conflict"):
+            episode.download()
+    assert not transfers
+    assert old.read_text() == comment
+
+
+def test_selected_text_and_only_valid_siblings_are_listed(monkeypatch):
+    url = BASE + "a-b-s01e02"
+    html = f"""
+        <span class="selected">Episode 2</span>
+        <a class='active getStaffelStream' href='/stream/a-b-s01e03/'>3</a>
+        {link("a-b-s01e01")}{link("a-b-s01e01")}
+        {link("ab-s01e04")}{link("another-s01e05")}{link("not-an-episode")}
+        <a href="https://other.test/stream/a-b-s01e06" class="getStaffelStream">
+        <a href="//[invalid" class="getStaffelStream">
+        <a href="/stream/a-b-s01e07" class="other">
+    """
+    monkeypatch.setattr(FilmPalastEpisode, "_html", html)
+    rows = api_media._single_page_episodes(resolve_provider(url), url)
+    assert [row["url"] for row in rows] == [
+        BASE + "a-b-s01e01",
+        url,
+        BASE + "a-b-s01e03",
+    ]
+
+
+@pytest.mark.parametrize(
+    "label, host, expected",
+    [
+        ("", "VOE HD", ["German Dub"]),
+        (" *ENGLISH*", "VOE HD", ["English Dub"]),
+        ("", "Unknown", []),
+    ],
+)
+def test_language_badges_use_only_the_fetched_page(monkeypatch, label, host, expected):
+    url = BASE + "demo-s01e02"
+    fetched = []
+
+    def fetch(page_url, **kwargs):
+        fetched.append(page_url)
+        return f"""
+            <em itemprop="name">Demo S01E02{label}</em>
+            <li><p class="hostName">{host}</p></li>
+            <li class="streamPlayBtn"><a href="https://voe.sx/abc">Play</a></li>
+            {link("demo-s01e01")}{link("demo-s01e02")}
+        """
+
+    monkeypatch.setattr("aniworld.models.filmpalast_to.episode.get_html", fetch)
+    rows = api_media._single_page_episodes(resolve_provider(url), url)
+    assert [row["available_languages"] for row in rows] == [[], expected]
+    assert fetched == [url]
+
+
+def test_compact_slugs_group_with_one_show_and_keep_remakes_and_films(page):
+    first = "the-last-ship-s01e01"
+    legacy = "thelastships04e03-164"
+    remake = "the-last-ship-2026-s01e01"
+    film = "the-last-ship"
+    url = page(legacy, "The Last Ship S04E03", [first, legacy, remake, film])
+    seasons = api_media._single_page_seasons(resolve_provider(url), url)
+    assert [s["season_number"] for s in seasons] == [1, 4]
+    results = [
+        {"title": "The Last Ship", "url": BASE + slug}
+        for slug in (first, legacy, remake, film)
+    ]
+    assert api_media._one_per_show(results) == [results[0], *results[2:]]
+
+
+def test_similar_show_slugs_are_not_merged():
+    results = [
+        {"title": "Demo", "url": BASE + slug}
+        for slug in ("a-bc-s01e01", "ab-c-s02e01", "abcs01e01-164")
+    ]
+    assert api_media._one_per_show(results) == results
+
+
+def test_series_path_tracks_language_and_output_folder(page, monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "{title}/{language}/S{season}E{episode}.mp4",
+    )
+    url = page("demo-s02e03", "Demo S02E03 *ENGLISH*")
+    episode = FilmPalastEpisode(url, selected_path=tmp_path)
+    assert episode._episode_path == tmp_path / "Demo/German Dub/S02E003.mp4"
+    episode.selected_language = "English Dub"
+    assert episode._episode_path == tmp_path / "Demo/English Dub/S02E003.mp4"
+    episode.selected_path = tmp_path / "other"
+    assert episode._episode_path == tmp_path / "other/Demo/English Dub/S02E003.mp4"

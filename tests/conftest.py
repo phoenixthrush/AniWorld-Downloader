@@ -140,6 +140,34 @@ def fresh_source_store(monkeypatch, tmp_path):
     numbering._read_episode_url.cache_clear()
 
 
+@pytest.fixture
+def episode_transfers(monkeypatch):
+    """Simulate FFmpeg by storing the actual output comment in place of a video."""
+    from aniworld.models.common import common
+
+    monkeypatch.setattr(
+        common.DependencyManager, "fetch_binary", lambda self, name: name
+    )
+    transfers = []
+
+    def download(stream_url, temp, inputs, headers, metadata, *args):
+        transfers.append(temp)
+        temp.write_text(metadata.get("metadata", "").removeprefix("comment="))
+
+    def probe(path):
+        return {
+            "format": {"tags": {"COMMENT": path.read_text()}},
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio", "tags": {"language": "deu"}},
+            ],
+        }
+
+    monkeypatch.setattr(common, "_download_full_stream", download)
+    monkeypatch.setattr(common.ffmpeg, "probe", probe)
+    return transfers
+
+
 @pytest.fixture(autouse=True)
 def fresh_db(clean_env, monkeypatch, tmp_path):
     """A brand new database per test."""

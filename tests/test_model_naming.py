@@ -118,3 +118,13 @@ def test_custom_movie_template_and_legacy_movie(model, tmp_path, monkeypatch):
     legacy.touch()
     episode.selected_path = episode.selected_path
     assert episode._episode_path == legacy
+
+
+def test_legacy_movie_uses_the_rendered_suffix(model, tmp_path, monkeypatch):
+    episode, _, _ = model
+    monkeypatch.setattr(type(episode), "is_series", False)
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "Movies/{title}.{year}")
+    legacy = tmp_path / "Example (2024)" / "Example (2024).2024"
+    legacy.parent.mkdir()
+    legacy.touch()
+    assert episode._episode_path == legacy
