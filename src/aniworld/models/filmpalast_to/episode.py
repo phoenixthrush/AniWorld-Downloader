@@ -4,6 +4,8 @@ from html import unescape
 from pathlib import Path
 from urllib.parse import urlparse
 
+from niquests.exceptions import HTTPError
+
 try:
     from ...config import (
         FILMPALAST_HOST_PATTERN,
@@ -65,6 +67,8 @@ except ImportError:
     from aniworld.models.common.provider_map import host_to_provider
 
 FILMPALAST_EPISODE_PATTERN = re.compile(r"^https?://(?:www\.)?filmpalast\.to/stream/.+")
+ENGLISH_SLUG_SUFFIX = re.compile(r"-(?:english|englisch)$", re.IGNORECASE)
+YEAR_SLUG_SUFFIX = r"-(?:19|20)\d\d"
 
 
 # TODO: update docstring with actual properties and methods of this class, and example values
@@ -145,6 +149,9 @@ class FilmPalastEpisode:
         self.__selected_provider_param = selected_provider
 
         self.__provider_data = None
+        self.__page_providers = None
+        self.__counterpart = None
+        self.__counterpart_loaded = False
 
         self.__selected_path = None
         self.__selected_language = None
@@ -238,9 +245,33 @@ class FilmPalastEpisode:
 
     @property
     def provider_data(self):
+        """The hosters of this page and of the film's page in the other dub."""
         if self.__provider_data is None:
-            self.__provider_data = self.__extract_provider_data()
+            data = {(self._page_audio, Subtitles.NONE): self._page_providers}
+            try:
+                if page := self.counterpart:
+                    data[(page._page_audio, Subtitles.NONE)] = page._page_providers
+            except Exception as exc:
+                # This page still works alone, the next access tries again.
+                logger.warning("FilmPalast language lookup failed: %s", exc)
+            data = {key: providers for key, providers in data.items() if providers}
+            providers = ProviderData(data) if data else None
+            if not self.__counterpart_loaded:
+                return providers
+            self.__provider_data = providers
         return self.__provider_data
+
+    @property
+    def counterpart(self):
+        """The same film's page in the other dub, or None.
+
+        FilmPalast lists the English dub as a separate "*ENGLISH*" film. The
+        pages do not link each other, only their slugs are related.
+        """
+        if not self.__counterpart_loaded:
+            self.__counterpart = self.__find_counterpart()
+            self.__counterpart_loaded = True
+        return self.__counterpart
 
     @property
     def selected_path(self):
@@ -258,6 +289,7 @@ class FilmPalastEpisode:
         self.__base_folder = None
         self.__folder_path = None
         self.__episode_path = None
+        self.__file_name = None
 
     @property
     def selected_language(self):
@@ -331,18 +363,56 @@ class FilmPalastEpisode:
         return resolve_stream_url(self)
 
     @property
+    def _playback_title(self):
+        # Different local files must not split a Syncplay room.
+        return self._release_name(for_playback=True)
+
+    @property
     def _movie_basename(self):
-        year = self.release_year
-        base = self.title_cleaned or "Movie"
-        return f"{base} ({year})" if year else base
+        return self._release_name(for_playback=False)
+
+    def _release_name(self, *, for_playback):
+        # The dubs are separate releases with their own cut, so each keeps its
+        # page's name instead of being muxed into one file.
+        page = self._page_for(self.selected_language) or self
+        year = f" ({page.release_year})" if page.release_year else ""
+        base = page.title_cleaned or "Movie"
+        name = f"{base}{year}"
+        english = page._is_english
+        labelled = page._has_english_label
+        preferred = f"{base} ENGLISH{year}" if english and not labelled else name
+        if for_playback:
+            return preferred
+
+        # Older downloads used just the title, even when only the URL marked
+        # the release as English. Reuse a matching cut and leave others alone.
+        code = "eng" if english else "deu"
+        if labelled:
+            # An earlier version could tag English audio as German.
+            alternate = f"{name} [eng]"
+        else:
+            alternate = f"{base} {'ENGLISH' if english else 'GERMAN'}{year}"
+        for candidate in (name, alternate):
+            path = self._movie_folder(candidate) / f"{candidate}.{self._file_extension}"
+            if not path.is_file():
+                continue
+            existing = check_downloaded(path)
+            if existing["video_langs"] and code in existing["audio_langs"]:
+                return candidate
+            if candidate == name:
+                preferred = alternate
+            elif preferred == alternate:
+                raise FileExistsError(f"Cannot safely reuse {path} for {code} audio")
+        return preferred
+
+    def _movie_folder(self, name):
+        root = Path(self.selected_path)
+        return root / name if movie_folder_enabled() else root
 
     @property
     def _base_folder(self):
         if self.__base_folder is None:
-            if movie_folder_enabled():
-                self.__base_folder = Path(self.selected_path) / self._movie_basename
-            else:
-                self.__base_folder = Path(self.selected_path)
+            self.__base_folder = self._movie_folder(self._file_name)
         return self.__base_folder
 
     @property
@@ -460,7 +530,59 @@ class FilmPalastEpisode:
         if match:
             self.__imdb_rating = float(match.group(1))
 
-    def __extract_provider_data(self):
+    def __find_counterpart(self):
+        # A remake's normal page can carry its year: "shelter-2026" belongs to
+        # "shelter-english", sometimes with the year before the listed one.
+        url = self.url.rstrip("/")
+        year = self.release_year
+        if self._is_english:
+            normal = ENGLISH_SLUG_SUFFIX.sub("", url)
+            candidates = [normal] if normal != url else []
+            if candidates and year:
+                candidates += [f"{normal}-{year}", f"{normal}-{year - 1}"]
+        else:
+            slugs = dict.fromkeys((url, re.sub(f"{YEAR_SLUG_SUFFIX}$", "", url)))
+            candidates = [
+                f"{slug}-{suffix}"
+                for slug in slugs
+                for suffix in ("english", "englisch")
+            ]
+
+        for candidate in candidates:
+            page = FilmPalastEpisode(candidate)
+            try:
+                english = page._is_english
+            except HTTPError as exc:
+                if exc.response is not None and exc.response.status_code == 404:
+                    continue
+                raise
+            if english != self._is_english and self.__is_same_film(page):
+                return page
+        return None
+
+    def __is_same_film(self, page):
+        # Slugs also match remakes: "resident-evil" is the 2002 film, but
+        # "resident-evil-english" the 2026 one. The two pages of one film can
+        # still be a year apart, then the director decides.
+        if not self.release_year or not page.release_year:
+            return False
+        if abs(self.release_year - page.release_year) > 1:
+            return False
+        if self.director and page.director:
+            return self.director.casefold().split() == page.director.casefold().split()
+        return self.release_year == page.release_year
+
+    @property
+    def _page_providers(self):
+        if self.__page_providers is None:
+            self.__page_providers = self.__extract_page_providers()
+        return self.__page_providers
+
+    @property
+    def _page_audio(self):
+        return Audio.ENGLISH if self._is_english else Audio.GERMAN
+
+    def __extract_page_providers(self):
         providers = {}
 
         # The hoster name and its play link live in two adjacent <li> elements:
@@ -485,17 +607,19 @@ class FilmPalastEpisode:
                 continue
             providers[provider] = redirect
 
-        if not providers:
-            return None
+        return providers
 
-        audio = Audio.ENGLISH if self._is_english else Audio.GERMAN
-        return ProviderData({(audio, Subtitles.NONE): providers})
+    @property
+    def _has_english_label(self):
+        title = (self.title_de or "").casefold()
+        label = r"\s*(?:english|englisch)\s*"
+        return bool(
+            re.search(rf"(?:\({label}\)|\[{label}\]|\*{label}\*|\s[-–]{label})$", title)
+        )
 
     @property
     def _is_english(self):
-        title = (self.title_de or "").casefold()
-        label = r"\s*(?:english|englisch)\s*"
-        if re.search(rf"(?:\({label}\)|\[{label}\]|\*{label}\*|\s[-–]{label})$", title):
+        if self._has_english_label:
             return True
 
         # A suffix added to the URL can indicate a language. A word already
@@ -503,10 +627,13 @@ class FilmPalastEpisode:
         suffix = re.search(
             r"-(english|englisch)/?$", urlparse(self.url).path.casefold()
         )
-        return bool(suffix and not re.search(rf"\b{suffix[1]}\b", title))
+        return bool(
+            suffix
+            and not re.search(rf"\b{suffix[1]}\b", self.title_de or "", re.IGNORECASE)
+        )
 
     def _normalize_language(self, language):
-        """FilmPalast pages are single-language; accept the dub labels."""
+        """FilmPalast only has dubs; accept their labels."""
         text = str(language or "").strip().lower()
         if text in {"english", "englisch", "english dub"}:
             return "English Dub"
@@ -516,27 +643,22 @@ class FilmPalastEpisode:
         if provider is None:
             provider = self.selected_provider
 
-        provider_data = self.provider_data
-        if not isinstance(provider_data, ProviderData):
-            return None
-
-        provider_dict = provider_data.get(
-            (Audio.GERMAN, Subtitles.NONE)
-        ) or provider_data.get((Audio.ENGLISH, Subtitles.NONE))
-        if not provider_dict:
-            return None
-
+        provider_dict = self._language_providers(language)
         key = str(provider).strip()
         return provider_dict.get(key) or provider_dict.get(key.upper())
 
     def available_providers(self, language=None):
-        provider_data = self.provider_data
-        if not isinstance(provider_data, ProviderData):
-            return ()
-        provider_dict = provider_data.get(
-            (Audio.GERMAN, Subtitles.NONE)
-        ) or provider_data.get((Audio.ENGLISH, Subtitles.NONE))
-        return tuple(provider_dict.keys()) if provider_dict else ()
+        return tuple(self._language_providers(language))
+
+    def _language_providers(self, language=None):
+        page = self._page_for(language)
+        return page._page_providers if page else {}
+
+    def _page_for(self, language=None):
+        """The page holding a dub, which skips the lookup for this page's own."""
+        language = self._normalize_language(language or self.selected_language)
+        audio = Audio.ENGLISH if language == "English Dub" else Audio.GERMAN
+        return self if audio == self._page_audio else self.counterpart
 
     def provider_attempt_order(self):
         return build_provider_attempt_order(

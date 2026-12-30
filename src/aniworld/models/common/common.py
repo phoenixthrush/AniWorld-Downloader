@@ -164,7 +164,7 @@ def _finalize_resolution_naming(self):
 def _media_title(self):
     """Player label; a conflicting old file only has to stop downloads."""
     try:
-        return self._file_name
+        return getattr(self, "_playback_title", None) or self._file_name
     except ValueError:
         if not hasattr(self, "season_episode_number"):
             raise

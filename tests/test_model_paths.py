@@ -141,6 +141,7 @@ def test_changing_selected_root_updates_complete_video_path(
     monkeypatch.setattr(cls, "series", property(lambda self: series), raising=False)
     monkeypatch.setattr(cls, "season", property(lambda self: season), raising=False)
     for name, value in {
+        "title_de": "Example",
         "title_cleaned": "Example",
         "series_title": "Example",
         "release_year": "2024",
