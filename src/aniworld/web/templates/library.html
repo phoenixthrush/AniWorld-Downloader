@@ -6,11 +6,25 @@
 <div class="container container-narrow">
   <div class="page-head">
     <h1 data-i18n="library.title">Library</h1>
-    <button class="btn btn-ghost" id="libraryRefresh" data-i18n="common.refresh">Refresh</button>
+    <div class="page-head-actions">
+      <button class="btn btn-primary" id="libraryCheckBtn" data-i18n="library.check">Check completeness</button>
+      <button class="btn btn-ghost" id="libraryRefresh" data-i18n="common.refresh">Refresh</button>
+    </div>
   </div>
   <p class="page-hint" data-i18n="library.hint">
     Each folder's series/movie type is read up front; episode files still only load when you open a title.
   </p>
+  <section class="card" id="libraryCheckPanel" hidden>
+    <div class="library-check-head">
+      <h2 data-i18n="library.check_title">Completeness check</h2>
+      <span class="sync-value" id="libraryCheckSummary"></span>
+    </div>
+    <p class="hint" data-i18n="library.check_hint">
+      For every title it looks the series up on aniworld.to and compares the episodes online with the files on disk.
+      Nothing is downloaded. Titles whose folder name does not match the catalogue are reported as "not found".
+    </p>
+    <div id="libraryCheckReport" class="sync-report"></div>
+  </section>
   <div id="libraryTree" class="library-tree"></div>
 </div>
 {% endblock %}

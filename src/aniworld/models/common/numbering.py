@@ -221,6 +221,13 @@ def downloaded_episode_owners(
     }
     paths = [f for files in files_by_key.values() for f in files if isinstance(f, Path)]
     sources = _read_sources(paths) if use_sources and paths else {}
+    # A double episode file ("S01E01E02") is listed under each of its numbers
+    # and owns one episode per number. It gets one owner entry per number so
+    # the callers that read .values() see every episode it holds.
+    listed = defaultdict(int)
+    for files in files_by_key.values():
+        for file in files:
+            listed[file] += 1
     for key, files in files_by_key.items():
         urls = candidates.get(key, set())
         for file in files:
@@ -260,6 +267,9 @@ def downloaded_episode_owners(
                     "and has no matching source metadata. Check this file before retrying."
                 )
             url = next(iter(matches))
+            if listed[file] > 1:
+                owners[file, key] = url
+                continue
             if file in owners and owners[file] != url:
                 raise ValueError(f"Episode path matches multiple episodes: {file}")
             owners[file] = url
