@@ -4,7 +4,10 @@ import pytest
 
 from aniworld.config import Audio, Subtitles
 from aniworld.extractors import provider_functions
+from aniworld.models.common import common
 from aniworld.models.megakino import MegaKinoEpisode
+from aniworld.providers import resolve_provider
+from aniworld.web.views import api_media
 
 
 @pytest.fixture(params=["movie", "series"])
@@ -179,9 +182,6 @@ def test_web_seasons_reports_a_failed_lookup_and_allows_retry(client, monkeypatc
 
 
 def test_web_seasons_list_serials_under_genre_paths(monkeypatch):
-    from aniworld.providers import resolve_provider
-    from aniworld.web.views.api_media import _single_page_seasons
-
     html = """
         <select class="se-select"><option value="ep1">Episode 1</option></select>
         <select class="mr-select" id="ep1">
@@ -191,6 +191,274 @@ def test_web_seasons_list_serials_under_genre_paths(monkeypatch):
     monkeypatch.setattr(MegaKinoEpisode, "_html", property(lambda self: html))
     url = "https://megakino.example/drama/1424-breaking-bad-staffel-2.html"
 
-    assert _single_page_seasons(resolve_provider(url), url) == [
-        {"url": url, "season_number": 1, "episode_count": 1, "are_movies": False}
+    assert api_media._single_page_seasons(resolve_provider(url), url) == [
+        {"url": url, "season_number": 2, "episode_count": 1, "are_movies": False}
     ]
+
+
+def serial(monkeypatch, title, url="https://megakino.example/serials/1-x.html"):
+    html = f"""<meta itemprop="name" content="{title}">
+        <span itemprop="dateCreated"><a href="/year">2023</a></span>
+        <select class="se-select"><option value="ep1">Episode 1</option></select>"""
+    monkeypatch.setattr(MegaKinoEpisode, "_html", property(lambda self: html))
+    return url
+
+
+@pytest.mark.parametrize(
+    "title, slug, show, season",
+    [
+        ("Hijack - 2 Staffel", "1-x", "Hijack", 2),
+        ("Hijack - Staffel 1", "1-x", "Hijack", 1),
+        ("Das Sommerhaus der Stars - Staffel 09", "1-x", "Das Sommerhaus der Stars", 9),
+        ("The Night Agent - Straffel 1", "1-x", "The Night Agent", 1),
+        ("Stranger Things - 5 Stafffel", "1-x", "Stranger Things", 5),
+        ("Killing Grounds - 1 Stafel", "1-x", "Killing Grounds", 1),
+        ("Severance", "5218-severance-staffel-2", "Severance", 2),
+        ("The Runarounds", "5680-the-runarounds", "The Runarounds", 1),
+        ("Area 51", "77-area-51", "Area 51", 1),
+    ],
+)
+def test_seasons_of_a_show_share_one_folder(
+    monkeypatch, tmp_path, title, slug, show, season
+):
+    url = serial(monkeypatch, title, f"https://megakino.example/serials/{slug}.html")
+    episode = MegaKinoEpisode(f"{url}#mkep=1", selected_path=str(tmp_path))
+    assert episode._episode_path == (
+        tmp_path / show / f"Season {season:02d}" / f"{show} S{season:02d}E001.mkv"
+    )
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "Hijack - 2 Staffel (2023)/Season 01/Hijack - 2 Staffel S01E001.mkv",
+        "Hijack - 2 Staffel/Hijack - 2 Staffel - E01.mkv",
+    ],
+)
+def test_seasons_downloaded_under_the_old_name_are_found(monkeypatch, tmp_path, old):
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    path = tmp_path / old
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path == path
+
+
+def test_an_old_download_is_found_with_a_resolution_in_the_name(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "{title} ({year})/Season {season}/{title} S{season}E{episode} {resolution}.mkv",
+    )
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    name = "Hijack - 2 Staffel"
+    path = tmp_path / f"{name} (2023)" / "Season 01" / f"{name} S01E001 1080p.mkv"
+    path.parent.mkdir(parents=True)
+    path.touch()
+    episode = MegaKinoEpisode(url, selected_path=str(tmp_path))
+    monkeypatch.setattr(common, "_read_container_resolution", lambda _: "1080p")
+    common._prepare_resolution_naming(episode)
+    assert episode._episode_path == path
+
+
+@pytest.mark.parametrize(
+    "template, first, third",
+    [
+        (
+            "{title}/{title} E{episode}.mkv",
+            "Reacher - 1 Staffel/Reacher - 1 Staffel E001.mkv",
+            "Reacher - 3 Staffel/Reacher - 3 Staffel E001.mkv",
+        ),
+        (
+            "{title}/{season:>3} E{episode}.mkv",
+            "Reacher/01 E001.mkv",
+            "Reacher/03 E001.mkv",
+        ),
+        (
+            "%title%/S%season%E%episode%.mkv",
+            "Reacher/S01E001.mkv",
+            "Reacher/S03E001.mkv",
+        ),
+    ],
+)
+def test_seasons_never_share_a_path(monkeypatch, tmp_path, template, first, third):
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", template)
+    url = serial(monkeypatch, "Reacher - 1 Staffel")
+    path = MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path
+    assert path == tmp_path / first
+    path.parent.mkdir(parents=True)
+    path.touch()
+    serial(monkeypatch, "Reacher - 3 Staffel")
+    path = MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path
+    assert path == tmp_path / third
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "Hijack - 2 Staffel (2023)/Hijack - 2 Staffel E001.mkv",
+        "Hijack - 2 Staffel/Hijack - 2 Staffel - E01.mkv",
+    ],
+)
+def test_old_downloads_are_found_without_a_season_in_the_template(
+    monkeypatch, tmp_path, old
+):
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE", "{title} ({year})/{title} E{episode}.mkv"
+    )
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    path = tmp_path / old
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path == path
+
+
+def test_season_one_is_not_taken_for_a_later_season(monkeypatch, tmp_path):
+    url = "https://megakino.example/drama/5218-severance-staffel-2.html"
+    serial(monkeypatch, "Severance")
+    monkeypatch.setattr(MegaKinoEpisode, "release_year", None)
+    first = tmp_path / "Severance" / "Season 01" / "Severance S01E001.mkv"
+    first.parent.mkdir(parents=True)
+    first.touch()
+    episode = MegaKinoEpisode(url, selected_path=str(tmp_path))
+    assert episode._episode_path.name == "Severance S02E001.mkv"
+
+
+def test_web_seasons_show_the_season_number(monkeypatch):
+    url = serial(monkeypatch, "Hijack - 2 Staffel")
+    seasons = api_media._single_page_seasons(resolve_provider(url), url)
+    assert [(s["season_number"], s["episode_count"]) for s in seasons] == [(2, 1)]
+
+
+@pytest.fixture
+def serial_download(monkeypatch):
+    """Stand in for the provider and FFmpeg, preserving the actual output comment."""
+    url = serial(
+        monkeypatch, "Nemesis", "https://megakino.example/drama/301-nemesis.html"
+    )
+    monkeypatch.setattr(
+        common.DependencyManager, "fetch_binary", lambda self, name: name
+    )
+    monkeypatch.setattr(
+        MegaKinoEpisode, "provider_attempt_order", lambda self: ("VOE",)
+    )
+    monkeypatch.setattr(MegaKinoEpisode, "stream_url", "https://example.test/stream")
+    transfers = []
+
+    def download(stream_url, temp, inputs, headers, metadata, *args):
+        transfers.append(temp)
+        temp.write_text(metadata.get("metadata", "").removeprefix("comment="))
+
+    def probe(path):
+        return {
+            "format": {"tags": {"COMMENT": path.read_text()}},
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio", "tags": {"language": "deu"}},
+            ],
+        }
+
+    monkeypatch.setattr(common, "_download_full_stream", download)
+    monkeypatch.setattr(common.ffmpeg, "probe", probe)
+    return url, transfers
+
+
+def test_serial_download_records_page_and_episode_and_survives_domain_change(
+    serial_download,
+):
+    url, transfers = serial_download
+    first = MegaKinoEpisode(url)
+    first.download()
+    assert first._episode_path.read_text() == f"aniworld_episode_url={url}#mkep=1"
+
+    mirror = "https://megakino23.example/serials/301-nemesis-staffel-1.html#mkep=1"
+    MegaKinoEpisode(mirror).download()
+    assert len(transfers) == 1
+
+
+@pytest.mark.parametrize(
+    "other, template",
+    [
+        ("482-nemesis.html#mkep=1", None),
+        ("301-nemesis.html#mkep=2", "{title}/Season {season}/{title}.mkv"),
+    ],
+)
+def test_serial_collision_cannot_skip_or_modify_a_different_episode(
+    monkeypatch, serial_download, other, template
+):
+    url, transfers = serial_download
+    if template:
+        monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", template)
+    first = MegaKinoEpisode(url)
+    first.download()
+    path = first._episode_path
+    original = path.read_bytes()
+    second = MegaKinoEpisode(f"https://megakino.example/drama/{other}")
+    assert second._episode_path == path
+    with pytest.raises(ValueError, match="source conflict"):
+        second.download()
+    assert len(transfers) == 1
+    assert path.read_bytes() == original
+
+
+def test_serial_file_replaced_during_probe_cannot_be_skipped(
+    monkeypatch, serial_download
+):
+    url, transfers = serial_download
+    episode = MegaKinoEpisode(url)
+    episode.download()
+    check = common.check_downloaded
+
+    def replace_before_probe(path):
+        path.write_text(f"aniworld_episode_url={url}#mkep=22")
+        return check(path)
+
+    monkeypatch.setattr(common, "check_downloaded", replace_before_probe)
+    with pytest.raises(ValueError, match="source conflict"):
+        episode.download()
+    assert len(transfers) == 1
+
+
+def test_serial_conflict_during_transfer_stops_before_muxing(
+    monkeypatch, serial_download
+):
+    url, transfers = serial_download
+    episode = MegaKinoEpisode(url)
+    path = episode._episode_path
+    download = common._download_full_stream
+
+    def concurrent_download(*args):
+        download(*args)
+        path.write_bytes(b"another download")
+
+    monkeypatch.setattr(common, "_download_full_stream", concurrent_download)
+    monkeypatch.setattr(
+        common,
+        "_run_ffmpeg_with_progress",
+        lambda *a, **kw: pytest.fail("unexpected mux"),
+    )
+    with pytest.raises(ValueError, match="source conflict"):
+        episode.download()
+    assert len(transfers) == 1
+    assert not transfers[0].exists()
+    assert path.read_bytes() == b"another download"
+
+
+@pytest.mark.parametrize(
+    "comment",
+    ["", "aniworld_episode_url=https://megakino.example/drama/301-nemesis.html"],
+)
+def test_unverified_legacy_file_is_preserved(
+    monkeypatch, serial_download, downloads, comment
+):
+    url, transfers = serial_download
+    monkeypatch.setenv(
+        "ANIWORLD_NAMING_TEMPLATE",
+        "{title} ({year})/Season {season}/{title} S{season}E{episode} {resolution}.mkv",
+    )
+    monkeypatch.setattr(common, "_read_container_resolution", lambda path: "1080p")
+    old = downloads / "Nemesis (2023)/Season 01/Nemesis S01E001 1080p.mkv"
+    old.parent.mkdir(parents=True)
+    old.write_text(comment)
+    with pytest.raises(ValueError, match="source conflict"):
+        MegaKinoEpisode(url).download()
+    assert old.read_text() == comment
+    assert not transfers

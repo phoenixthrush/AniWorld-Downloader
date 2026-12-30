@@ -33,7 +33,7 @@ from ...config import (
 )
 from ...extractors.common import ProviderUnavailable
 from .http import PlayerLinkGone, PlayerVerificationTimeout
-from .numbering import EPISODE_URL_PREFIX
+from .numbering import EPISODE_URL_PREFIX, episode_file_matches_source
 
 # Precompile regex for forbidden filename characters
 FORBIDDEN_CHARS = re.compile(r'[<>:"/\\|?*]')
@@ -100,7 +100,7 @@ def _prepare_resolution_naming(self):
 
     marker = "__ANIWORLD_RESOLUTION__"
     _set_naming_resolution(self, marker)
-    patterns = [self._episode_path]
+    patterns = [self._episode_path, *getattr(self, "_legacy_episode_paths", ())]
     if getattr(self, "season_episode_number", None) is not None:
         from .naming import legacy_numbered_episode_paths, numbered_episode_path
 
@@ -768,6 +768,24 @@ def movie_folder_enabled():
     return os.getenv("ANIWORLD_MOVIE_FOLDER", "1") != "0"
 
 
+class _EpisodeSourceConflict(ValueError):
+    """A different provider cannot fix a conflict with a local file."""
+
+
+def _verify_download_target(owner, path, *, must_exist=False):
+    """Only reuse an existing file when its model's required source tag matches."""
+    source = getattr(owner, "_episode_source_url", None)
+    if (
+        source
+        and (must_exist or os.path.lexists(path))
+        and not episode_file_matches_source(path, source)
+    ):
+        raise _EpisodeSourceConflict(
+            f"Episode source conflict: {path} belongs to another episode or its "
+            "source could not be verified. Check the file or choose another folder."
+        )
+
+
 def _finalize_episode(temp_path, episode_path, label="", owner=None):
     """Move `temp_path` onto `episode_path`, remuxing when containers differ.
 
@@ -784,6 +802,7 @@ def _finalize_episode(temp_path, episode_path, label="", owner=None):
     target_ext = episode_path.suffix.lower().lstrip(".")
 
     if target_ext == source_ext or target_ext not in ("mkv", "mp4"):
+        _verify_download_target(owner, episode_path)
         os.replace(temp_path, episode_path)
         if owner is not None:
             _finalize_resolution_naming(owner)
@@ -821,6 +840,7 @@ def _finalize_episode(temp_path, episode_path, label="", owner=None):
             label=label,
         )
 
+    _verify_download_target(owner, episode_path)
     os.replace(converted, episode_path)
     temp_path.unlink(missing_ok=True)
     if owner is not None:
@@ -1371,8 +1391,11 @@ def download(self):
     provider_errors = {}
     _prepare_resolution_naming(self)
     episode_metadata = {}
-    if hasattr(self, "season_episode_number"):
-        episode_metadata["metadata"] = f"comment={EPISODE_URL_PREFIX}{self.url}"
+    source = getattr(self, "_episode_source_url", None)
+    if source or hasattr(self, "season_episode_number"):
+        episode_metadata["metadata"] = (
+            f"comment={EPISODE_URL_PREFIX}{source or self.url}"
+        )
 
     for provider_index, provider_name in enumerate(provider_order):
         _set_selected_provider(self, provider_name)
@@ -1384,6 +1407,8 @@ def download(self):
             1 if provider_name in SINGLE_ATTEMPT_PROVIDERS else max_retries
         )
         for attempt in range(1, provider_retries + 1):
+            if source:
+                _verify_download_target(self, self._episode_path)
             try:
                 _reset_provider_resolution_cache(self)
                 headers = PROVIDER_HEADERS_D.get(provider_name, {})
@@ -1435,6 +1460,8 @@ def download(self):
                     need_video = False
 
                 if not need_audio and not need_video:
+                    # The file may have changed while FFmpeg probed its streams.
+                    _verify_download_target(self, self._episode_path, must_exist=True)
                     logger.debug(f"[SKIPPED] {self._file_name}")
                     return
 
@@ -1512,6 +1539,7 @@ def download(self):
                         )
 
                     if self._episode_path.exists():
+                        _verify_download_target(self, self._episode_path)
                         inputs = [
                             ffmpeg.input(str(self._episode_path)),
                             ffmpeg.input(str(temp_full)),
@@ -1591,6 +1619,7 @@ def download(self):
                     )
 
                 logger.debug("[MUXING] combining streams")
+                _verify_download_target(self, self._episode_path)
                 inputs = (
                     [ffmpeg.input(str(self._episode_path))]
                     if self._episode_path.exists()
@@ -1616,7 +1645,12 @@ def download(self):
 
                 return
 
-            except (KeyboardInterrupt, DownloadCancelled, PlayerVerificationTimeout):
+            except (
+                _EpisodeSourceConflict,
+                KeyboardInterrupt,
+                DownloadCancelled,
+                PlayerVerificationTimeout,
+            ):
                 # Clean up without opening another browser or trying another provider.
                 _cleanup_episode_download(self)
                 _remove_episode_dirs(self)
