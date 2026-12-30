@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import ffmpeg
 
-from ...config import ANIWORLD_CONFIG_DIR, is_sto_host, logger
+from ...config import ANIWORLD_CONFIG_DIR, MEGAKINO_SERIES_PATTERN, is_sto_host, logger
 
 EPISODE_URL_PREFIX = "aniworld_episode_url="
 SEASON_EPISODE_NUMBERS_ENV = "ANIWORLD_SEASON_EPISODE_NUMBERS"
@@ -165,6 +165,10 @@ def _episode_identity(url):
         parsed = urlsplit(url)
     except ValueError:
         return None
+    if MEGAKINO_SERIES_PATTERN.fullmatch(url):
+        # A MegaKino page covers a whole season. Domains and slugs can change.
+        page_id = parsed.path.rstrip("/").rsplit("/", 1)[-1].partition("-")[0]
+        return "megakino", page_id, parsed.fragment
     host = "serienstream" if is_sto_host(url) else parsed.hostname
     return host, parsed.path.rstrip("/")
 

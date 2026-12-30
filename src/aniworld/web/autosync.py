@@ -202,17 +202,19 @@ def _where(candidate):
 
 def _series_url(episode_url):
     """Strip an episode URL back to its series page."""
-    marker = "/staffel-"
-    return episode_url.split(marker)[0] if marker in episode_url else episode_url
+    return re.split(r"/(?:staffel-\d+|filme)(?:/|$)", episode_url, maxsplit=1)[0]
 
 
-_EPISODE_NUMBERS = re.compile(r"/staffel-(\d+)/episode-(\d+)")
+_EPISODE_NUMBERS = re.compile(r"/(?:staffel-(\d+)/episode|filme/film)-(\d+)")
 
 
 def _numbers(episode_url):
-    """(season, episode) read straight off the URL, or None if it has neither."""
+    """(season, episode) read straight off the URL, or None if it has neither.
+
+    Movies are season 0, matching their S00Exx files.
+    """
     match = _EPISODE_NUMBERS.search(episode_url)
-    return (int(match.group(1)), int(match.group(2))) if match else None
+    return (int(match.group(1) or 0), int(match.group(2))) if match else None
 
 
 def find_candidates():
@@ -334,7 +336,7 @@ def _announced_episodes(episode_urls, have, *, ambiguous_urls=None):
         if _numbers(url) is None:
             continue
         provider = resolve_provider(url)
-        season_url = url.rsplit("/episode-", 1)[0]
+        season_url = url.rsplit("/", 1)[0]
         if season_url not in seasons:
             seasons[season_url] = provider.season_cls(url=season_url)
         season = seasons[season_url]

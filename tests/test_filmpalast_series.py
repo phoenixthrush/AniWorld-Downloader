@@ -42,7 +42,11 @@ def test_an_episode_is_saved_in_its_series(page, tmp_path):
     assert episode._file_name == "Arcane S02E009"
 
 
-def test_an_episode_saved_like_a_film_is_found(page, tmp_path):
+def test_an_episode_saved_like_a_film_is_found(page, tmp_path, monkeypatch):
+    streams = [
+        {"codec_type": kind, "tags": {"language": "deu"}} for kind in ("video", "audio")
+    ]
+    monkeypatch.setattr("ffmpeg.probe", lambda _: {"streams": streams})
     url = page("arcane-s02e09", "Arcane S02E09")
     old = tmp_path / "Arcane S02E09 (2021)" / "Arcane S02E09 (2021).mkv"
     old.parent.mkdir()

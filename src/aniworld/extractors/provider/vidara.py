@@ -26,6 +26,7 @@ def get_direct_link_from_vidara(embed_url):
         "vidara.to",
         "vidara.so",
         "vidaraa.cc",
+        "odysseusa.cc",
     }:
         raise ValueError("Invalid Vidara embed URL")
     filecode = parsed.path.rstrip("/").rsplit("/", 1)[-1]

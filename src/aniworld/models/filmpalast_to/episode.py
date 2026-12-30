@@ -396,13 +396,52 @@ class FilmPalastEpisode:
         return resolve_stream_url(self)
 
     @property
+    def _playback_title(self):
+        # Different local files must not split a Syncplay room.
+        return self._release_name(for_playback=True)
+
+    @property
     def _movie_basename(self):
+        return self._release_name(for_playback=False)
+
+    def _release_name(self, *, for_playback):
         # The dubs are separate releases with their own cut, so each keeps its
         # page's name instead of being muxed into one file.
         page = self._page_for(self.selected_language) or self
-        year = page.release_year
+        year = f" ({page.release_year})" if page.release_year else ""
         base = page.title_cleaned or "Movie"
-        return f"{base} ({year})" if year else base
+        name = f"{base}{year}"
+        english = page._is_english
+        labelled = page._has_english_label
+        preferred = f"{base} ENGLISH{year}" if english and not labelled else name
+        if for_playback:
+            return preferred
+
+        # Older downloads used just the title, even when only the URL marked
+        # the release as English. Reuse a matching cut and leave others alone.
+        code = "eng" if english else "deu"
+        if labelled:
+            # An earlier version could tag English audio as German.
+            alternate = f"{name} [eng]"
+        else:
+            alternate = f"{base} {'ENGLISH' if english else 'GERMAN'}{year}"
+        for candidate in (name, alternate):
+            path = self._movie_path(candidate)
+            if not path.is_file():
+                continue
+            existing = check_downloaded(path)
+            if existing["video_langs"] and code in existing["audio_langs"]:
+                return candidate
+            if candidate == name:
+                preferred = alternate
+            elif preferred == alternate:
+                raise FileExistsError(f"Cannot safely reuse {path} for {code} audio")
+        return preferred
+
+    def _movie_path(self, name):
+        root = Path(self.selected_path)
+        folder = root / name if movie_folder_enabled() else root
+        return folder / f"{name}.{naming_extension()}"
 
     @property
     def _base_folder(self):
@@ -425,16 +464,12 @@ class FilmPalastEpisode:
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            name = self._movie_basename
-            folder = Path(self.selected_path)
-            if movie_folder_enabled():
-                folder /= name
-            path = folder / f"{name}.{naming_extension()}"
-            if self.is_series:
-                episode_path = self.__series_path()
+            path = self.__series_path() if self.is_series else None
+            if path is None or not path.exists():
+                movie_path = self._movie_path(self._movie_basename)
                 # Episodes used to be saved like films, keep those in place.
-                if episode_path.exists() or not path.exists():
-                    path = episode_path
+                if path is None or movie_path.exists():
+                    path = movie_path
             self.__episode_path = path
         return self.__episode_path
 
@@ -584,13 +619,11 @@ class FilmPalastEpisode:
         # still be a year apart, then the director decides.
         if not self.release_year or not page.release_year:
             return False
-        if self.release_year == page.release_year:
-            return True
-        return (
-            abs(self.release_year - page.release_year) == 1
-            and bool(self.director)
-            and self.director == page.director
-        )
+        if abs(self.release_year - page.release_year) > 1:
+            return False
+        if self.director and page.director:
+            return self.director.casefold().split() == page.director.casefold().split()
+        return self.release_year == page.release_year
 
     @property
     def _page_providers(self):
@@ -630,10 +663,16 @@ class FilmPalastEpisode:
         return providers
 
     @property
-    def _is_english(self):
+    def _has_english_label(self):
         title = (self.title_de or "").casefold()
         label = r"\s*(?:english|englisch)\s*"
-        if re.search(rf"(?:\({label}\)|\[{label}\]|\*{label}\*|\s[-–]{label})$", title):
+        return bool(
+            re.search(rf"(?:\({label}\)|\[{label}\]|\*{label}\*|\s[-–]{label})$", title)
+        )
+
+    @property
+    def _is_english(self):
+        if self._has_english_label:
             return True
 
         # A suffix added to the URL can indicate a language. A word already
@@ -641,7 +680,10 @@ class FilmPalastEpisode:
         suffix = re.search(
             r"-(english|englisch)/?$", urlparse(self.url).path.casefold()
         )
-        return bool(suffix and not re.search(rf"\b{suffix[1]}\b", title))
+        return bool(
+            suffix
+            and not re.search(rf"\b{suffix[1]}\b", self.title_de or "", re.IGNORECASE)
+        )
 
     def _normalize_language(self, language):
         """FilmPalast only has dubs; accept their labels."""

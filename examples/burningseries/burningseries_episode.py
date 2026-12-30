@@ -1,6 +1,6 @@
 from aniworld.models import BurningSeriesSeries
 
-url = "https://bs.to/serie/Breaking-Bad"
+url = "https://bs.cine.to/serie/Breaking-Bad"
 
 series = BurningSeriesSeries(url)
 season = series.seasons[0]

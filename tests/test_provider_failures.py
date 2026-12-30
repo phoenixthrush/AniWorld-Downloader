@@ -158,6 +158,23 @@ def test_missing_chromium_error_survives_modal_solver(monkeypatch, tmp_path):
     runtime.chromium.launch_persistent_context.assert_not_called()
 
 
+def test_modal_browser_opens_an_active_host_for_legacy_links(monkeypatch):
+    path = "/serie/example/staffel-1/episode-1"
+    host = sto.sto_host()
+    redirect = f"https://{host}/r?t=example"
+    monkeypatch.setattr(sto.SerienstreamEpisode, "provider_link", lambda *a: redirect)
+    monkeypatch.setattr(
+        sto.SerienstreamEpisode,
+        "_fetch_player_redirect",
+        lambda self: SimpleNamespace(url=redirect, text="<html></html>"),
+    )
+    solve = Mock(return_value="https://voe.sx/e/example")
+    monkeypatch.setattr(captcha, "solve_sto_modal", solve)
+    episode = sto.SerienstreamEpisode(f"https://s.to{path}")
+    assert episode.provider_url == "https://voe.sx/e/example"
+    assert solve.call_args.args[0] == f"https://{host}{path}"
+
+
 def test_failed_modal_does_not_cache_serienstream_url(monkeypatch):
     episode = sto.SerienstreamEpisode(
         "https://serienstream.to/serie/example/staffel-1/episode-1"

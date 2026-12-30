@@ -478,6 +478,7 @@
 
   function resetModal() {
     el("seriesPoster").removeAttribute("src");
+    episodeSpinner.classList.remove("active");
     el("seriesTitle").textContent = "";
     el("seriesGenres").textContent = "";
     el("seriesYear").textContent = "";
@@ -537,9 +538,38 @@
     }
   }
 
-  async function fetchProviders(episodeUrl) {
+  // BurningSeries can list a language starting partway through a season.
+  // Probe one real URL per language, including newly opened seasons.
+  async function loadBurningSeriesProviders(episodes, token) {
+    if (!availableProviders) availableProviders = {};
+    const providers = availableProviders;
+    let refresh = false;
+    for (const { value: language } of languageSelect.options) {
+      if (token !== openToken) return;
+      if (providers[language]) continue;
+      const episode = episodes.find((ep) => ep.language_urls?.[language]);
+      if (!episode) continue;
+
+      providers[language] = [];
+      const params = new URLSearchParams({ url: episode.language_urls[language], language });
+      try {
+        const data = await apiFetch(`/api/providers?${params}`);
+        providers[language] = data.providers[language] || [];
+        if (language === languageSelect.value) refresh = true;
+      } catch (e) {
+        // Keep the listed language selectable with the static provider list.
+      }
+    }
+    if (token !== openToken) return;
+    const previous = languageSelect.value;
+    restrictLanguages();
+    if (refresh || previous !== languageSelect.value) updateProviderSelect();
+  }
+
+  async function fetchProviders(episodeUrl, token) {
     try {
       const data = await apiFetch(`/api/providers?url=${encodeURIComponent(episodeUrl)}`);
+      if (token !== openToken) return;
       availableProviders = data.providers || null;
       restrictLanguages();
       updateProviderSelect();
@@ -590,8 +620,8 @@
 
       // The provider probe narrows the language/provider selects, so resolve it
       // before revealing or the dropdowns would visibly change afterwards
-      if (firstEpisodes.length && !fixed && !manga) {
-        await fetchProviders(firstEpisodes[0].url);
+      if (firstEpisodes.length && !fixed && !manga && currentSite !== "burningseries") {
+        await fetchProviders(firstEpisodes[0].url, token);
         if (token !== openToken) return;
       }
 
@@ -707,9 +737,13 @@
     if (!season || !body) return Promise.resolve([]);
 
     episodeLoads[index] = apiFetch(episodesUrl(season))
-      .then((data) => {
+      .then(async (data) => {
         if (token !== openToken) return [];
         const episodes = data.episodes || [];
+        if (currentSite === "burningseries" && episodes.length) {
+          await loadBurningSeriesProviders(episodes, token);
+          if (token !== openToken) return [];
+        }
         episodeCache[index] = episodes;
         renderEpisodes(index, episodes);
         return episodes;
@@ -721,7 +755,7 @@
         return [];
       })
       .finally(() => {
-        delete episodeLoads[index];
+        if (token === openToken) delete episodeLoads[index];
       });
 
     return episodeLoads[index];
@@ -824,18 +858,21 @@
   }
 
   selectAll.addEventListener("change", async () => {
+    const token = openToken;
     if (selectAll.checked) await loadAllSeasons();
+    if (token !== openToken) return;
     accordion.querySelectorAll("input[type=checkbox]").forEach((box) => {
       box.checked = selectAll.checked;
     });
   });
 
   async function loadAllSeasons() {
+    const token = openToken;
     // Keep enough parallelism for a responsive modal without starting one
     // source-site request per season at the same time as a background download.
     let nextIndex = 0;
     async function worker() {
-      while (nextIndex < seasons.length) {
+      while (token === openToken && nextIndex < seasons.length) {
         const index = nextIndex++;
         await loadEpisodes(index);
       }
@@ -873,8 +910,10 @@
 
   async function startDownload(all) {
     if (all) {
+      const token = openToken;
       episodeSpinner.classList.add("active");
       await loadAllSeasons();
+      if (token !== openToken) return;
       episodeSpinner.classList.remove("active");
     }
 
@@ -900,11 +939,32 @@
     if (manga) body.mangafire_format = el("mangaFireFormat").value;
     if (customPathSelect.value) body.custom_path_id = Number(customPathSelect.value);
 
+    let skipped = "";
+    if (
+      currentSite === "burningseries" &&
+      window.SITE_LANGUAGES[currentSite].includes(body.language)
+    ) {
+      const byUrl = new Map(
+        Object.values(episodeCache).flat().map((ep) => [ep.url, ep.language_urls])
+      );
+      body.episodes = episodes.map((url) => byUrl.get(url)?.[body.language]).filter(Boolean);
+      const count = episodes.length - body.episodes.length;
+      if (count) {
+        skipped = t("index.language_skipped", "Skipped {count} without {language}.", {
+          count, language: body.language
+        });
+        if (!body.episodes.length) {
+          showToast(skipped);
+          return;
+        }
+      }
+    }
+
     downloadAllBtn.disabled = true;
     downloadSelectedBtn.disabled = true;
     try {
       await apiSend("/api/download", "POST", body);
-      showToast(t("index.queued", "Added to download queue"));
+      showToast([t("index.queued", "Added to download queue"), skipped].filter(Boolean).join(" "));
       if (window.refreshQueue) window.refreshQueue();
     } catch (error) {
       showToast(error.message);

@@ -134,8 +134,10 @@ def test_series_listing_does_not_probe_every_episode(client, monkeypatch):
 
 def test_mirror_names_are_not_mistaken_for_other_hosters():
     assert host_to_provider("gupload.xyz") == "Gupload"
+    assert host_to_provider("gupload.site") == "Gupload"
     assert host_to_provider("moflix-stream.click") == "MoflixClick"
     assert host_to_provider("vidara.to") == "Vidara"
+    assert host_to_provider("odysseusa.cc") == "Vidara"
     assert host_to_provider("moflix.upns.xyz") is None
     assert host_to_provider("unsupported.example") is None
     assert host_to_provider("unsupported.example", require_extractor=False) is None
@@ -155,7 +157,8 @@ def test_moflix_fallback_uses_the_matching_extractor(monkeypatch):
         _ = episode.provider_url
 
 
-def test_gupload_decodes_player_configuration(monkeypatch):
+@pytest.mark.parametrize("domain", ["gupload.xyz", "gupload.site"])
+def test_gupload_decodes_player_configuration(monkeypatch, domain):
     key = b"G7#kP!2qZxV9mRwL"
     stream = "https://gupload.xyz/data/e/hls/sample/720p.m3u8"
     plain = json.dumps({"videoUrl": stream}).encode()
@@ -168,9 +171,7 @@ def test_gupload_decodes_player_configuration(monkeypatch):
         f"var _cfg = _dp('abc~{encoded}');"
     )
     monkeypatch.setattr(gupload.requests, "get", lambda *a, **k: _response(text=html))
-    assert (
-        gupload.get_direct_link_from_gupload("https://gupload.xyz/e/sample") == stream
-    )
+    assert gupload.get_direct_link_from_gupload(f"https://{domain}/e/sample") == stream
 
 
 def test_moflixclick_unpacks_hls_links(monkeypatch):
@@ -394,7 +395,9 @@ def test_invalid_browse_data_is_not_an_empty_success(monkeypatch, data):
         fetch_moflix_movies()
 
 
-@pytest.mark.parametrize("domain", ["vidara.to", "vidara.so", "vidaraa.cc"])
+@pytest.mark.parametrize(
+    "domain", ["vidara.to", "vidara.so", "vidaraa.cc", "odysseusa.cc"]
+)
 def test_vidara_uses_its_stream_api(monkeypatch, domain):
     origin = f"https://{domain}"
     embed_url = f"{origin}/e/sample123"
