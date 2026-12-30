@@ -15,12 +15,10 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python-version: ['3.11', '3.12', '3.13', '3.14']
-        # One run on the other platforms, the suite is platform independent
-        # but the path handling is worth checking on Windows and macOS.
+        # Keep Windows coverage for path handling. macOS tests are temporarily
+        # paused because jobs time out waiting for a runner.
         include:
           - os: windows-latest
-            python-version: '3.13'
-          - os: macos-latest
             python-version: '3.13'
 
     steps:
