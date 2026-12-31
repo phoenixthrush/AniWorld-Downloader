@@ -35,6 +35,7 @@ from ..common.http import (
 from ..common.naming import existing_numbered_episode_path, naming_extension
 from ..common.numbering import episode_number_from_title
 from ..common.paths import resolve_download_path
+from ..common.provider_map import host_to_provider
 from .http import response_text, sto_get, sto_host, sto_rewrite
 
 
@@ -42,23 +43,23 @@ from .http import response_text, sto_get, sto_host, sto_rewrite
 # Language Stuff (serienstream.to only)
 # -----------------------------
 class Audio(Enum):
-    """
-    Available audio language options (serienstream.to only):
-        - GERMAN:  German dub
-        - ENGLISH: English dub
-    """
-
     GERMAN = "German"
     ENGLISH = "English"
+    ORIGINAL = "Original"
 
 
 class Subtitles(Enum):
-    """
-    Available subtitle options (serienstream.to only):
-        - NONE: no subtitles
-    """
-
     NONE = "None"
+    GERMAN = "German"
+
+
+# Player ID, button label and downloader label. Ger-Sub doesn't specify the audio.
+STO_TRACKS = {
+    (Audio.GERMAN, Subtitles.NONE): ("1", "Deutsch", "German Dub"),
+    (Audio.ENGLISH, Subtitles.NONE): ("2", "Englisch", "English Dub"),
+    (Audio.ORIGINAL, Subtitles.GERMAN): ("3", "Ger-Sub", "German Sub"),
+}
+_BUTTON_TRACKS = {site: key for key, (_, site, _) in STO_TRACKS.items()}
 
 
 class SerienstreamEpisode:
@@ -314,19 +315,16 @@ class SerienstreamEpisode:
                 resp = self._fetch_player_redirect()
             url = str(resp.url or "")
             if is_sto_host(url):
-                audio, _ = self._normalize_language(self.selected_language)
-                audio_name = getattr(audio, "value", audio)
+                track = self._normalize_language(self.selected_language)
+                language_id, language_label, label = STO_TRACKS[track]
                 if is_player_bridge(resp.text):
                     url = wait_for_player(
                         sto_rewrite(self.url),
                         self.selected_provider,
-                        f"{audio_name} Dub",
-                        "1" if audio_name == Audio.GERMAN.value else "2",
+                        label,
+                        language_id,
                     )
                 else:
-                    language_label = (
-                        "Englisch" if audio_name == Audio.ENGLISH.value else "Deutsch"
-                    )
                     result = solve_sto_modal(
                         sto_rewrite(self.url),
                         self.selected_provider,
@@ -454,17 +452,16 @@ class SerienstreamEpisode:
             dict[(Audio, Subtitles)][provider_name]
         """
 
-        audio_by_label = {"Deutsch": Audio.GERMAN, "Englisch": Audio.ENGLISH}
         provider_data = {}
         buttons = player_buttons(self._html)
         host = self.__html_host or sto_host()
         for button in buttons:
-            audio = audio_by_label.get(button.get("data-language-label"))
-            if audio is None:
+            track = _BUTTON_TRACKS.get(button.get("data-language-label"))
+            provider = host_to_provider(button["data-provider-name"])
+            if track is None or provider is None:
                 continue
             path = button["data-play-url"]
-            providers = provider_data.setdefault((audio, Subtitles.NONE), {})
-            providers[button["data-provider-name"]] = f"https://{host}{path}"
+            provider_data.setdefault(track, {})[provider] = f"https://{host}{path}"
 
         return provider_data
 
@@ -473,14 +470,18 @@ class SerienstreamEpisode:
         Convert a string language description to a (Audio, Subtitles) tuple if necessary.
         """
         if isinstance(language, tuple) and len(language) == 2:
-            return language
-        if language in ["German Dub", "German", "Deutsch"]:
-            return (Audio.GERMAN, Subtitles.NONE)
-        if language in ["English Dub", "English", "Englisch"]:
-            return (Audio.ENGLISH, Subtitles.NONE)
-        raise ValueError(
-            f"Only 'Deutsch'/'German Dub' and 'Englisch'/'English Dub' are supported for serienstream.to (got: {language})"
-        )
+            # Callers may pass the shared enums rather than the site-specific ones.
+            audio, subtitles = language
+            track = (
+                Audio(getattr(audio, "value", audio)),
+                Subtitles(getattr(subtitles, "value", subtitles)),
+            )
+            if track in STO_TRACKS:
+                return track
+        for track, (_, site, label) in STO_TRACKS.items():
+            if language in (site, label, label.removesuffix(" Dub")):
+                return track
+        raise ValueError(f"Unsupported SerienStream language: {language}")
 
     def provider_link(self, language=None, provider=None):
         """
@@ -502,7 +503,7 @@ class SerienstreamEpisode:
         if provider is None:
             provider = self.selected_provider
 
-        provider_dict = self.__provider_dict_for_language(language)
+        provider_dict = self.provider_data.get(language)
         if not provider_dict:
             raise ValueError(f"No provider data found for language: {language}")
 
@@ -516,27 +517,14 @@ class SerienstreamEpisode:
     def available_providers(self, language=None):
         if language is None:
             language = self.selected_language
-        provider_dict = self.__provider_dict_for_language(
-            self._normalize_language(language)
-        )
-        return tuple(provider_dict.keys()) if provider_dict else ()
+        track = self._normalize_language(language)
+        return tuple(self.provider_data.get(track, {}))
 
     def provider_attempt_order(self):
         return build_provider_attempt_order(
             self.selected_provider,
             self.available_providers(),
         )
-
-    def __provider_dict_for_language(self, language):
-        provider_dict = self.provider_data.get(language)
-        if provider_dict:
-            return provider_dict
-
-        for key, pdict in self.provider_data.items():
-            if key[0].value == language[0].value and key[1].value == language[1].value:
-                return pdict
-
-        return None
 
     # -----------------------------
     # PUBLIC METHODS

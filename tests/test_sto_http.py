@@ -133,16 +133,17 @@ def test_empty_response_falls_back_to_next_domain():
 
 
 @pytest.mark.parametrize(
-    ("language", "label", "dub", "track"),
+    ("language", "label", "display", "track"),
     [
         ("German Dub", "Deutsch", "German Dub", "1"),
         ("English Dub", "Englisch", "English Dub", "2"),
+        ("German Sub", "Ger-Sub", "German Sub", "3"),
         ((SharedAudio.GERMAN, SharedSubtitles.NONE), "Deutsch", "German Dub", "1"),
         ((SharedAudio.ENGLISH, SharedSubtitles.NONE), "Englisch", "English Dub", "2"),
     ],
 )
 def test_browser_redirect_on_another_site_mirror_uses_episode_page(
-    monkeypatch, language, label, dub, track
+    monkeypatch, language, label, display, track
 ):
     url = f"https://{STO_DOMAINS[0]}/serie/from/staffel-1/episode-1"
     episode = sto_episode.SerienstreamEpisode(
@@ -173,7 +174,7 @@ def test_browser_redirect_on_another_site_mirror_uses_episode_page(
         (
             f"https://{STO_DOMAINS[1]}/serie/from/staffel-1/episode-1",
             "VOE",
-            dub,
+            display,
             track,
         )
     ]
@@ -184,10 +185,11 @@ def test_browser_redirect_on_another_site_mirror_uses_episode_page(
     [
         ("German Dub", "Deutsch"),
         ("English Dub", "Englisch"),
+        ("German Sub", "Ger-Sub"),
         ((SharedAudio.ENGLISH, SharedSubtitles.NONE), "Englisch"),
     ],
 )
-def test_modal_fallback_receives_selected_dub(monkeypatch, language, label):
+def test_modal_fallback_receives_selected_language(monkeypatch, language, label):
     base = f"https://{STO_DOMAINS[0]}"
     url = f"{base}/serie/from/staffel-1/episode-1"
     redirect = f"{base}/r?t=placeholder"
@@ -226,6 +228,32 @@ def test_provider_links_use_attributes_from_the_same_button(monkeypatch):
     assert (
         episode.provider_link("German Dub", "Doodstream") == f"{base}/r?t=german&view=1"
     )
+
+
+def test_listing_keeps_subs_separate_and_skips_unusable_buttons(monkeypatch, client):
+    base = f"https://{STO_DOMAINS[0]}"
+    url = f"{base}/serie/squid-game/staffel-1/episode-1"
+    html = """
+        <button data-language-label="Deutsch" data-provider-name="VOE" data-play-url="/r?t=dub"></button>
+        <button data-language-label="Ger-Sub" data-provider-name="VOE" data-play-url="/r?t=sub"></button>
+        <button data-language-label="Ger-Sub" data-provider-name="Doodstream" data-play-url="/r?t=other"></button>
+        <button data-language-label="Ger-Sub" data-provider-name="Provider" data-play-url="/r?t=gone"></button>
+        <button data-language-label="Englisch" data-provider-name="Provider" data-play-url="/r?t=gone"></button>
+        <button data-language-label="Unknown" data-provider-name="VOE" data-play-url="/r?t=unknown"></button>
+    """
+    monkeypatch.setattr(sto_episode, "sto_get", FakeSession([(html, 200)] * 2).get)
+    episode = sto_episode.SerienstreamEpisode(url, selected_language="German Sub")
+
+    assert episode.available_providers() == ("VOE", "Doodstream")
+    assert episode.provider_attempt_order() == ("VOE", "Doodstream")
+    assert episode.available_providers("English Dub") == ()
+    assert episode.provider_link("German Dub", "VOE") == f"{base}/r?t=dub"
+    assert episode.provider_link("Ger-Sub", "VOE") == f"{base}/r?t=sub"
+    assert len(episode.provider_data) == 2
+    response = client.get("/api/providers", query_string={"url": url})
+    assert response.get_json() == {
+        "providers": {"German Dub": ["VOE"], "German Sub": ["VOE", "Doodstream"]}
+    }
 
 
 @pytest.mark.parametrize(

@@ -200,8 +200,8 @@ class SerienstreamSeason:
                 labels.append("German Dub")
             if "svg-flag-english" in flags:
                 labels.append("English Dub")
-            # Subtitle-only rows have flags, but no supported dub. Keep them
-            # empty so the UI does not borrow another episode's languages.
+            if "svg-flag-english-german" in flags:
+                labels.append("German Sub")
             if flags:
                 languages[int(match.group(1))] = tuple(labels)
         return languages

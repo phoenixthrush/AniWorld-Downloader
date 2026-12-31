@@ -13,13 +13,13 @@ from flask import (
 )
 
 from ...config import ANIWORLD_CONFIG_DIR, LANG_LABELS
+from ...models.s_to.episode import STO_TRACKS
 from .. import paths, settings_store, sitesearch, theming
 from ..media import WORKING_PROVIDERS
 
 bp = Blueprint("pages", __name__)
 
-# Language options per site. AniWorld is the only one with subs.
-STO_LANGUAGES = {"1": "German Dub", "2": "English Dub"}
+STO_LANGUAGES = {key: label for key, _, label in STO_TRACKS.values()}
 MEGAKINO_LANGUAGES = {"1": "German Dub"}
 
 

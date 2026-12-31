@@ -11,6 +11,7 @@ import npyscreen
 
 from .config import INVERSE_LANG_KEY_MAP, LANG_LABELS, VERSION, logger
 from .models.common.paths import resolve_download_path
+from .models.s_to.episode import STO_TRACKS
 from .providers import normalize_url, resolve_provider
 
 
@@ -28,23 +29,9 @@ def _extract_menu_languages(provider_name: str, provider_data: dict) -> list[str
         return languages
 
     if provider_name == "SerienStream":
-        # SerienStream provider_data keys are usually tuples of Enums like
-        # (Audio.GERMAN, Subtitles.NONE) or (Audio.ENGLISH, Subtitles.NONE).
-        for key in provider_data:
-            if not (isinstance(key, tuple) and len(key) == 2):
-                continue
-            audio = getattr(key[0], "value", str(key[0]))
-            audio_lower = str(audio).lower()
-            if audio_lower == "german":
-                label = "German Dub"
-            elif audio_lower == "english":
-                label = "English Dub"
-            else:
-                continue
-
-            if label not in languages:
-                languages.append(label)
-        return languages
+        return [
+            label for key, (_, _, label) in STO_TRACKS.items() if key in provider_data
+        ]
 
     return languages
 
@@ -196,12 +183,11 @@ class MenuApp(npyscreen.NPSApp):
         provider_meta = resolve_provider(self.url)
         series = provider_meta.series_cls(self.url)
 
-        languages = []
-        providers = []
+        language_samples = {}
         episode_urls = []
         episode_labels = []
 
-        # Only use the first season and first episode for language/provider info
+        # Start with the first episode's language and provider options.
         first_season = series.seasons[0]
         first_episode = first_season.episodes[0]
         series_title = getattr(series, "title", None) or getattr(
@@ -215,13 +201,26 @@ class MenuApp(npyscreen.NPSApp):
                 episode_labels.append(
                     _format_menu_episode_label(series_title, season, episode)
                 )
+                if provider_meta.name == "SerienStream":
+                    # A later season may be the first to offer Ger-Sub.
+                    for label in season.episode_languages.get(
+                        episode.season_episode_number, ()
+                    ):
+                        language_samples.setdefault(label, episode)
 
         # Extract language/provider options from provider_data
-        provider_data_dict = (
-            first_episode.provider_data._data
-            if hasattr(first_episode.provider_data, "_data")
-            else first_episode.provider_data
-        )
+        data = first_episode.provider_data
+        provider_data_dict = dict(getattr(data, "_data", data))
+        for language, episode in language_samples.items():
+            if language in _extract_menu_languages(
+                provider_meta.name, provider_data_dict
+            ):
+                continue
+            try:
+                for track, hosts in episode.provider_data.items():
+                    provider_data_dict.setdefault(track, hosts)
+            except Exception as exc:
+                logger.warning("SerienStream provider lookup failed: %s", exc)
 
         languages = _extract_menu_languages(provider_meta.name, provider_data_dict)
         providers = _extract_menu_providers(provider_data_dict)

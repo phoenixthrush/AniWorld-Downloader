@@ -681,6 +681,57 @@ def test_full_download_records_its_source_episode(
     assert episode._episode_path.read_bytes() == b"downloaded video"
 
 
+@pytest.mark.parametrize(
+    "label,video,audio,expected_audio,expected_video",
+    [
+        ("German Sub", set(), set(), "und", "deu"),
+        ("German Sub", {"und"}, {"und"}, "und", "deu"),
+        ("German Dub", {"deu"}, {"und"}, "deu", None),
+        ("German Sub", {"deu"}, {"und"}, None, None),
+    ],
+)
+def test_serienstream_subs_and_dubs_need_different_video_tracks(
+    tmp_path,
+    monkeypatch,
+    download_platform,
+    label,
+    video,
+    audio,
+    expected_audio,
+    expected_video,
+):
+    episode = make_episode(
+        (SerienstreamEpisode, "https://serienstream.to/serie/example"), tmp_path
+    )
+    episode.selected_language = label
+    monkeypatch.setattr(episode, "provider_attempt_order", lambda: ("VOE",))
+    monkeypatch.setattr(
+        SerienstreamEpisode, "stream_url", "https://example.test/video.m3u8"
+    )
+    monkeypatch.setattr(
+        common,
+        "check_downloaded",
+        lambda path: {"video_langs": video, "audio_langs": audio},
+    )
+    metadata = []
+
+    def download(stream_url, temp_full, input_kwargs, headers, stream_metadata, *args):
+        metadata.append(stream_metadata)
+        temp_full.write_bytes(b"downloaded video")
+
+    monkeypatch.setattr(common, "_download_full_stream", download)
+    episode.download()
+    if expected_audio is None:
+        assert not metadata
+        return
+    assert len(metadata) == 1
+    assert metadata[0]["metadata:s:a:0"] == f"language={expected_audio}"
+    if expected_video:
+        assert metadata[0]["metadata:s:v:0"] == f"language={expected_video}"
+    else:
+        assert "metadata:s:v:0" not in metadata[0]
+
+
 @pytest.mark.usefixtures("untagged_downloads")
 def test_adding_audio_to_a_legacy_file_keeps_its_path_and_records_source(
     model, tmp_path, monkeypatch, download_platform

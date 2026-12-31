@@ -1429,27 +1429,36 @@ def download(self):
                     audio_enum, sub_enum = self._normalize_language(
                         self.selected_language
                     )
-                    audio_code = {"German": "deu", "English": "eng"}.get(
-                        getattr(audio_enum, "value", None)
-                    )
+                    audio_code = {
+                        "German": "deu",
+                        "English": "eng",
+                        "Original": "und",
+                    }.get(audio_enum.value)
                     if not audio_code:
                         raise ValueError(
                             f"Unsupported audio language for serienstream.to: {audio_enum}"
                         )
-                    wants_clean_video = True
-                    sub_video_code = None
+                    sub_video_code = "deu" if sub_enum.value == "German" else None
                 else:
                     selected_key = INVERSE_LANG_LABELS[self.selected_language]
                     audio_enum, sub_enum = LANG_KEY_MAP[selected_key]
 
                     audio_code = LANG_CODE_MAP[audio_enum]
-                    wants_clean_video = sub_enum == Subtitles.NONE
-                    sub_video_code = (
-                        None if wants_clean_video else LANG_CODE_MAP[sub_enum]
-                    )
+                    sub_video_code = LANG_CODE_MAP[sub_enum]
 
+                wants_clean_video = sub_video_code is None
                 has_video = bool(check["video_langs"])
                 has_audio = audio_code in check["audio_langs"]
+                if (
+                    is_serienstream
+                    and wants_clean_video
+                    and "und" in check["audio_langs"]
+                ):
+                    # A Ger-Sub video has burned-in text and cannot serve as a clean dub.
+                    has_video = bool(check["video_langs"] - {"deu"})
+                elif audio_code == "und" and sub_video_code not in check["video_langs"]:
+                    # An unrelated untagged audio track is not proof of Ger-Sub.
+                    has_audio = False
 
                 need_audio = not has_audio
                 if not has_video:

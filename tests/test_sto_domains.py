@@ -128,9 +128,9 @@ def test_episode_languages_are_read_from_season_rows():
 @pytest.mark.parametrize(
     ("dub_flags", "expected"),
     [
-        ("", ()),
-        ('<i class="svg-flag-german"></i>', ("German Dub",)),
-        ('<i class="svg-flag-english"></i>', ("English Dub",)),
+        ("", ("German Sub",)),
+        ('<i class="svg-flag-german"></i>', ("German Dub", "German Sub")),
+        ('<i class="svg-flag-english"></i>', ("English Dub", "German Sub")),
     ],
 )
 def test_subtitle_flag_does_not_advertise_an_english_dub(dub_flags, expected):

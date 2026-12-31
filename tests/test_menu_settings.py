@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from aniworld import menu
+from aniworld.models.s_to.episode import SerienstreamEpisode
 
 
 @pytest.fixture
@@ -45,6 +46,41 @@ def render_menu(monkeypatch):
         return app.result, widgets
 
     return render
+
+
+def test_serienstream_menu_includes_subs_first_offered_in_a_later_season(
+    monkeypatch, render_menu
+):
+    def season(number, language, label, provider):
+        episode = SerienstreamEpisode(
+            f"https://serienstream.to/serie/example/staffel-{number}/episode-1",
+            title_en="Example",
+        )
+        episode._SerienstreamEpisode__html = (
+            f'<button data-language-label="{label}" data-provider-name="{provider}" '
+            'data-play-url="/r?t=example"></button>'
+        )
+        return SimpleNamespace(
+            season_number=number, episodes=[episode], episode_languages={1: (language,)}
+        )
+
+    series = SimpleNamespace(
+        title="Example",
+        seasons=[
+            season(1, "German Dub", "Deutsch", "VOE"),
+            season(8, "German Sub", "Ger-Sub", "Doodstream"),
+        ],
+    )
+    monkeypatch.setattr(
+        menu,
+        "resolve_provider",
+        lambda url: SimpleNamespace(name="SerienStream", series_cls=lambda url: series),
+    )
+    monkeypatch.setenv("ANIWORLD_LANGUAGE", "German Sub")
+    result, widgets = render_menu()
+    assert result["language"] == "German Sub"
+    assert widgets["Language"].values == ["German Dub", "German Sub"]
+    assert widgets["Provider"].values == ["Doodstream", "VOE"]
 
 
 @pytest.mark.parametrize(

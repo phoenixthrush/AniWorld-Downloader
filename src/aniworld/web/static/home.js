@@ -575,9 +575,11 @@
     try {
       const data = await apiFetch(`/api/providers?url=${encodeURIComponent(episodeUrl)}`);
       if (token !== openToken) return;
-      availableProviders = data.providers || null;
+      const previous = languageSelect.value;
+      const existing = currentSite === "sto" && availableProviders;
+      availableProviders = existing ? { ...data.providers, ...existing } : data.providers || null;
       restrictLanguages();
-      updateProviderSelect();
+      if (!existing?.[previous] || previous !== languageSelect.value) updateProviderSelect();
     } catch (e) {
       // keep the static provider list when the probe fails
     }
@@ -625,7 +627,7 @@
 
       // The provider probe narrows the language/provider selects, so resolve it
       // before revealing or the dropdowns would visibly change afterwards
-      if (firstEpisodes.length && !fixed && !manga && currentSite !== "burningseries") {
+      if (firstEpisodes.length && !fixed && !manga && !["burningseries", "sto"].includes(currentSite)) {
         await fetchProviders(firstEpisodes[0].url, token);
         if (token !== openToken) return;
       }
@@ -764,6 +766,18 @@
           await loadBurningSeriesProviders(episodes, token);
           if (token !== openToken) return [];
         }
+        if (currentSite === "sto" && episodes.length) {
+          // A later season can be the first to offer Ger-Sub. Probe each new track once.
+          const seen = new Set();
+          for (const episode of episodes) {
+            const first = index === 0 && episode === episodes[0];
+            const labels = episode.available_languages || [];
+            if (!first && labels.every((label) => seen.has(label) || availableProviders?.[label])) continue;
+            labels.forEach((label) => seen.add(label));
+            await fetchProviders(episode.url, token);
+            if (token !== openToken) return [];
+          }
+        }
         renderEpisodes(index, episodes);
         episodeCache[index] = episodes;
         return episodes;
@@ -790,7 +804,7 @@
         if (!badge) {
           return `<span class="lang-badge">${esc(label)}</span>`;
         }
-        const flags = badge.flags
+        const flags = (currentSite === "sto" && label === "German Sub" ? ["de"] : badge.flags)
           .map((flag) => `<img src="/static/flags/${flag}.svg" alt="" aria-hidden="true" />`)
           .join("");
         return `<span class="lang-badge ${badge.css}" title="${esc(label)}">${flags}${badge.text}</span>`;
