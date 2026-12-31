@@ -11,6 +11,7 @@ ARG no_proxy
 ARG TARGETARCH
 
 # Setup HTTPS sources for Debian, trust the proxy certificate if provided, and install upx-ucl (with caching)
+# Patchright's Node driver needs libatomic both here and at runtime.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && \
@@ -19,7 +20,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         echo "$PROXY_CA_CERT_B64" | base64 -d > /usr/local/share/ca-certificates/proxy-ca.crt && \
         update-ca-certificates; \
     fi && \
-    apt-get update && apt-get install -y --no-install-recommends --option=Apt::Retries=3 upx-ucl
+    apt-get update && apt-get install -y --no-install-recommends --option=Apt::Retries=3 libatomic1 upx-ucl
 
 # Create a virtual environment for the app
 RUN python -m venv /opt/venv
@@ -107,6 +108,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     libasound2 \
     libatk-bridge2.0-0 \
     libatk1.0-0 \
+    libatomic1 \
     libcairo2 \
     libcups2 \
     libgbm1 \
@@ -147,7 +149,9 @@ RUN package_dir="$(python -c 'from sysconfig import get_path; print(get_path("pu
 USER aniworld
 
 # Fail the build if the runtime is missing an SSO client dependency.
-RUN python -c "from authlib.integrations.flask_client import OAuth"
+# Also verify that Patchright's driver starts as the runtime user.
+RUN python -c "from authlib.integrations.flask_client import OAuth" && \
+    python -m patchright --version
 
 EXPOSE 8080
 
