@@ -34,6 +34,7 @@ try:
     )
     from ..common.http import get_html
     from ..common.naming import TemplateEpisodePaths
+    from ..common.numbering import SourceConflict, episode_source_conflict
     from ..common.provider_map import host_to_provider
 except ImportError:
     from aniworld.config import (
@@ -66,6 +67,7 @@ except ImportError:
     )
     from aniworld.models.common.http import get_html
     from aniworld.models.common.naming import TemplateEpisodePaths
+    from aniworld.models.common.numbering import SourceConflict, episode_source_conflict
     from aniworld.models.common.provider_map import host_to_provider
 
 FILMPALAST_EPISODE_PATTERN = re.compile(r"^https?://(?:www\.)?filmpalast\.to/stream/.+")
@@ -424,57 +426,84 @@ class FilmPalastEpisode(TemplateEpisodePaths):
     def stream_url(self):
         return resolve_stream_url(self)
 
+    def _release_title(self, label=""):
+        year = f" ({self.release_year})" if self.release_year else ""
+        return f"{self.title_cleaned or 'Movie'}{label}{year}"
+
     @property
     def _playback_title(self):
         # Different local files must not split a Syncplay room.
-        return self._release_name(for_playback=True)
+        page = self._page_for(self.selected_language) or self
+        label = " ENGLISH" if page._is_english and not page._has_english_label else ""
+        return page._release_title(label)
+
+    def _reset_episode_path(self):
+        super()._reset_episode_path()
+        self.__movie_release = None
 
     @property
-    def _movie_basename(self):
-        return self._release_name(for_playback=False)
+    def _movie_release(self):
+        """Resolve the destination and its required source together, before writing."""
+        if self.__movie_release is None:
+            self.__movie_release = self._select_movie_release()
+        return self.__movie_release
 
-    def _release_name(self, *, for_playback):
+    def _select_movie_release(self):
         # The dubs are separate releases with their own cut, so each keeps its
         # page's name instead of being muxed into one file.
         page = self._page_for(self.selected_language) or self
-        year = f" ({page.release_year})" if page.release_year else ""
-        base = page.title_cleaned or "Movie"
-        name = f"{base}{year}"
+        source = "https://filmpalast.to" + urlparse(page.url).path.rstrip("/")
+        name = page._release_title()
         english = page._is_english
-        labelled = page._has_english_label
-        preferred = f"{base} ENGLISH{year}" if english and not labelled else name
-        if for_playback:
-            return preferred
+        preferred = self._playback_title
 
         # Older downloads used just the title, even when only the URL marked
         # the release as English. Reuse a matching cut and leave others alone.
         code = "eng" if english else "deu"
-        if labelled:
+        if page._has_english_label:
             # An earlier version could tag English audio as German.
             alternate = f"{name} [eng]"
         else:
-            alternate = f"{base} {'ENGLISH' if english else 'GERMAN'}{year}"
+            alternate = page._release_title(" ENGLISH" if english else " GERMAN")
+        legacy_german = None
         for candidate in (name, alternate):
             path = self._movie_path(candidate)
             if not path.is_file():
                 continue
             existing = check_downloaded(path)
             if existing["video_langs"] and code in existing["audio_langs"]:
-                return candidate
+                conflict = episode_source_conflict(path, source)
+                if conflict is None:
+                    return path, source
+                if conflict is SourceConflict.UNTAGGED:
+                    if english or (candidate == alternate and legacy_german is None):
+                        return path, None
+                    if candidate == name:
+                        legacy_german = path
             if candidate == name:
                 preferred = alternate
-            elif preferred == alternate:
-                raise FileExistsError(f"Cannot safely reuse {path} for {code} audio")
-        return preferred
+
+        # v5.8.5 could save a URL-only English cut as German under the same
+        # name. Look up its sibling only if no verified copy was found.
+        if legacy_german is not None:
+            other = self.counterpart if page is self else self
+            if not other or other._has_english_label or other._release_title() != name:
+                return legacy_german, None
+        path = self._movie_path(preferred)
+        if os.path.lexists(path):
+            raise FileExistsError(f"Cannot safely reuse {path} for {code} audio")
+        return path, source
 
     @property
     def _episode_source_url(self):
-        return self.current_episode.url if self.current_episode else None
+        return (
+            self.current_episode.url if self.current_episode else self._movie_release[1]
+        )
 
     @property
     def _new_episode_path(self):
         if not self.is_series:
-            return self._movie_path(self._movie_basename)
+            return self._movie_release[0]
         # A season's release year can differ from the show's first year.
         return self._template_path(
             self.series_title, season=self.season_number, episode=self.episode_number
@@ -706,7 +735,13 @@ class FilmPalastEpisode(TemplateEpisodePaths):
     # PUBLIC METHODS
     # -----------------------------
 
-    download = episode_download
+    def download(self):
+        if not self.is_series:
+            # A preview can have accepted an untagged movie that has since
+            # been removed or replaced. Resolve the file again before reuse.
+            self._reset_episode_path()
+        return episode_download(self)
+
     watch = episode_watch
     syncplay = episode_syncplay
 

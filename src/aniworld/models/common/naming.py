@@ -7,8 +7,10 @@ from pathlib import Path
 from ...config import NAMING_TEMPLATE
 from .common import check_downloaded, clean_title, movie_folder_enabled
 from .numbering import (
+    SourceConflict,
     downloaded_episode_owners,
     episode_file_matches_source,
+    episode_source_conflict,
     season_episode_context,
     season_episode_numbers_enabled,
 )
@@ -217,9 +219,21 @@ class TemplateEpisodePaths:
     def _episode_path(self):
         if self.__episode_path is None:
             path = self._new_episode_path
-            if not path.exists():
-                legacy = self._legacy_episode_paths(path.suffix)
-                path = next((p for p in legacy if p.exists()), path)
+            if not os.path.lexists(path):
+                for candidate in self._legacy_episode_paths(path.suffix):
+                    if not candidate.exists():
+                        continue
+                    # Pre-source-tag episodes can stay at the old location.
+                    # A different tag or a failed probe still needs review.
+                    source = getattr(self, "_episode_source_url", None)
+                    if (
+                        source
+                        and episode_source_conflict(candidate, source)
+                        is SourceConflict.UNTAGGED
+                    ):
+                        continue
+                    path = candidate
+                    break
             self.__episode_path = path
         return self.__episode_path
 

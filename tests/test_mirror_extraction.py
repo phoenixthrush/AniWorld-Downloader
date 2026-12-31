@@ -250,6 +250,36 @@ def test_burningseries_season_fetches_each_language_once(monkeypatch):
     ]
 
 
+def test_burningseries_uses_the_sites_capitalisation_and_updated_titles(monkeypatch):
+    listed = "serie/From/1/1-Eine-lange-Reise-in-die-Nacht/de"
+    old = "/serie/from/1/1-Long-Day/de"
+
+    def fetch(path):
+        if path == old:
+            return (
+                '<a href="serie/From/1/11-Another/de/Filemoon">11</a>'
+                '<a href="serie/Other/1/1-Eine-lange-Reise-in-die-Nacht/de/Vidara">1</a>'
+                f'<a href="{listed}/VOE">VOE</a>'
+            )
+        if path == "/serie/from/1/de":
+            return f'<table class="episodes"><td><a href="{listed}">1</a></td></table>'
+        if path in ("/serie/from/1/des", "/serie/from/1/en", "/serie/from/1/jps"):
+            return ""
+        pytest.fail(f"unexpected request for {path}")
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    season = bs.BurningSeriesSeason("https://bs.cine.to/serie/from/1")
+    assert [ep.url for ep in season.episodes] == [f"{bs.bs_current_base()}/{listed}"]
+    episode = bs.BurningSeriesEpisode(
+        "https://bs.cine.to" + old,
+        selected_language="German Dub",
+        selected_provider="VOE",
+    )
+    assert episode.available_providers() == ("VOE",)
+    assert episode.redirect_url == f"{listed}/VOE"
+    assert episode._episode_page_path() == f"/{listed}"
+
+
 def test_burningseries_recovers_episode_rows_after_a_failed_request(monkeypatch):
     results = iter(
         [

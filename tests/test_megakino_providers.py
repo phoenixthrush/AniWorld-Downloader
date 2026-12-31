@@ -235,15 +235,19 @@ def test_seasons_of_a_show_share_one_folder(
         "Hijack - 2 Staffel/Hijack - 2 Staffel - E01.mkv",
     ],
 )
-def test_seasons_downloaded_under_the_old_name_are_found(monkeypatch, tmp_path, old):
+def test_seasons_downloaded_under_the_old_name_are_found(
+    monkeypatch, tmp_path, old, episode_transfers
+):
     url = serial(monkeypatch, "Hijack - 2 Staffel")
     path = tmp_path / old
     path.parent.mkdir(parents=True)
-    path.touch()
+    path.write_text(f"aniworld_episode_url={url}#mkep=1")
     assert MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path == path
 
 
-def test_an_old_download_is_found_with_a_resolution_in_the_name(monkeypatch, tmp_path):
+def test_an_old_download_is_found_with_a_resolution_in_the_name(
+    monkeypatch, tmp_path, episode_transfers
+):
     monkeypatch.setenv(
         "ANIWORLD_NAMING_TEMPLATE",
         "{title} ({year})/Season {season}/{title} S{season}E{episode} {resolution}.mkv",
@@ -252,7 +256,7 @@ def test_an_old_download_is_found_with_a_resolution_in_the_name(monkeypatch, tmp
     name = "Hijack - 2 Staffel"
     path = tmp_path / f"{name} (2023)" / "Season 01" / f"{name} S01E001 1080p.mkv"
     path.parent.mkdir(parents=True)
-    path.touch()
+    path.write_text(f"aniworld_episode_url={url}#mkep=1")
     episode = MegaKinoEpisode(url, selected_path=str(tmp_path))
     monkeypatch.setattr(common, "_read_container_resolution", lambda _: "1080p")
     common._prepare_resolution_naming(episode)
@@ -299,7 +303,7 @@ def test_seasons_never_share_a_path(monkeypatch, tmp_path, template, first, thir
     ],
 )
 def test_old_downloads_are_found_without_a_season_in_the_template(
-    monkeypatch, tmp_path, old
+    monkeypatch, tmp_path, old, episode_transfers
 ):
     monkeypatch.setenv(
         "ANIWORLD_NAMING_TEMPLATE", "{title} ({year})/{title} E{episode}.mkv"
@@ -307,7 +311,7 @@ def test_old_downloads_are_found_without_a_season_in_the_template(
     url = serial(monkeypatch, "Hijack - 2 Staffel")
     path = tmp_path / old
     path.parent.mkdir(parents=True)
-    path.touch()
+    path.write_text(f"aniworld_episode_url={url}#mkep=1")
     assert MegaKinoEpisode(url, selected_path=str(tmp_path))._episode_path == path
 
 
@@ -326,6 +330,49 @@ def test_web_seasons_show_the_season_number(monkeypatch):
     url = serial(monkeypatch, "Hijack - 2 Staffel")
     seasons = api_media._single_page_seasons(resolve_provider(url), url)
     assert [(s["season_number"], s["episode_count"]) for s in seasons] == [(2, 1)]
+
+
+def test_season_ticks_follow_the_page_across_mirrors(
+    client, monkeypatch, downloads, episode_transfers
+):
+    title = "Hijack - 2 Staffel"
+    url = serial(monkeypatch, title, "https://megakino.example/drama/42-hijack.html")
+    other = "https://megakino.example/drama/87-hijack-staffel-3.html"
+    cards = [
+        {"title": title, "url": url, "poster": ""},
+        {"title": "Hijack", "url": other, "poster": ""},
+    ]
+    monkeypatch.setattr(api_media.sitesearch, "search", lambda *a, **kw: cards)
+    monkeypatch.setattr(
+        api_media.sitesearch, "genre_results", lambda *a: (cards, False)
+    )
+    monkeypatch.setattr(api_media, "_browse_cache", {})
+    folder = downloads / "Hijack/Season 02"
+    folder.mkdir(parents=True)
+    path = folder / "Hijack S02E001.mkv"
+    path.write_text(
+        "aniworld_episode_url=https://megakino23.example/serials/42-old.html#mkep=1"
+    )
+    (folder / "Hijack S03E001.temp_full.mkv").write_text(
+        f"aniworld_episode_url={other}#mkep=1"
+    )
+
+    genre = "/api/genre?site=megakino&slug=serials"
+    search = client.post("/api/search", json={"site": "megakino", "keyword": "Hijack"})
+    for response in (search, client.get(genre)):
+        assert [row["downloaded"] for row in response.get_json()["results"]] == [
+            True,
+            False,
+        ]
+    rows = api_media._single_page_episodes(resolve_provider(url), url)
+    assert rows[0]["downloaded"] is True
+    path.write_text(f"aniworld_episode_url={url}#mkep=2")
+    assert (
+        api_media._single_page_episodes(resolve_provider(url), url)[0]["downloaded"]
+        is False
+    )
+    path.write_text("untagged")
+    assert not any(row["downloaded"] for row in client.get(genre).get_json()["results"])
 
 
 @pytest.fixture
@@ -423,7 +470,7 @@ def test_serial_conflict_during_transfer_stops_before_muxing(
 
 @pytest.mark.parametrize(
     "comment",
-    ["", "aniworld_episode_url=https://megakino.example/drama/301-nemesis.html"],
+    ["legacy", "aniworld_episode_url=https://megakino.example/drama/301-nemesis.html"],
 )
 def test_unverified_legacy_file_is_preserved(
     monkeypatch, serial_download, downloads, comment
@@ -437,7 +484,32 @@ def test_unverified_legacy_file_is_preserved(
     old = downloads / "Nemesis (2023)/Season 01/Nemesis S01E001 1080p.mkv"
     old.parent.mkdir(parents=True)
     old.write_text(comment)
-    with pytest.raises(ValueError, match="source conflict"):
+    if comment == "legacy":
         MegaKinoEpisode(url).download()
+        MegaKinoEpisode(url).download()
+        new = downloads / "Nemesis/Season 01/Nemesis S01E001 1080p.mkv"
+        assert new.read_text() == f"aniworld_episode_url={url}#mkep=1"
+        assert len(transfers) == 1
+    else:
+        with pytest.raises(ValueError, match="source conflict"):
+            MegaKinoEpisode(url).download()
+        assert not transfers
     assert old.read_text() == comment
+
+
+def test_unreadable_legacy_episode_is_not_treated_as_untagged(
+    monkeypatch, serial_download, downloads
+):
+    url, transfers = serial_download
+    old = downloads / "Nemesis (2023)/Season 01/Nemesis S01E001.mkv"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"unreadable")
+
+    def failed_probe(path):
+        raise OSError("probe failed")
+
+    monkeypatch.setattr(common.ffmpeg, "probe", failed_probe)
+    with pytest.raises(ValueError, match="source conflict: .*could not be read"):
+        MegaKinoEpisode(url).download()
     assert not transfers
+    assert old.read_bytes() == b"unreadable"

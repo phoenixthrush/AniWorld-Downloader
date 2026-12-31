@@ -237,7 +237,7 @@ def folder_matches_title(folder_name, title):
     return _is_decoration(name[len(title) :].lstrip())
 
 
-def _title_folders(base, title):
+def _title_folders(base, *titles):
     if not base.is_dir():
         return
     try:
@@ -245,7 +245,9 @@ def _title_folders(base, title):
     except OSError:
         return
     for entry in entries:
-        if entry.is_dir() and folder_matches_title(entry.name, title):
+        if entry.is_dir() and any(
+            folder_matches_title(entry.name, title) for title in titles
+        ):
             yield entry
 
 
@@ -253,11 +255,9 @@ def is_partial_download(path):
     return ".temp_" in path.name or path.stem.endswith((".new", ".convert", ".seg"))
 
 
-def episode_files_in_folder(folder):
-    """Completed video files keyed by their season and episode markers."""
+def _completed_videos(folder):
     from .library import VIDEO_EXTENSIONS
 
-    found = {}
     for file in folder.rglob("*"):
         try:
             if (
@@ -268,11 +268,34 @@ def episode_files_in_folder(folder):
                 continue
         except OSError:
             continue
+        yield file
+
+
+def episode_files_in_folder(folder):
+    """Completed video files keyed by their season and episode markers."""
+    found = {}
+    for file in _completed_videos(folder):
         match = EPISODE_RE.search(file.name)
         if match:
             key = int(match.group(1)), int(match.group(2))
             found.setdefault(key, []).append(file)
     return found
+
+
+def downloaded_by_source(titles, urls, *, whole_page=False):
+    """For single-page series the same title and number can refer to different shows."""
+    from ..models.common.numbering import tagged_episode_urls
+
+    titles = {title for title in titles if title}
+    if not titles:
+        return set()
+    files = {
+        file
+        for base in paths.scan_bases()
+        for folder in _title_folders(base, *titles)
+        for file in _completed_videos(folder)
+    }
+    return tagged_episode_urls(files, urls, whole_page=whole_page) if files else set()
 
 
 def _downloaded_episode_copies(series):

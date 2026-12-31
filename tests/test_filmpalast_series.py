@@ -42,15 +42,11 @@ def test_an_episode_is_saved_in_its_series(page, tmp_path):
     assert episode._file_name == "Arcane S02E009"
 
 
-def test_an_episode_saved_like_a_film_is_found(page, tmp_path, monkeypatch):
-    streams = [
-        {"codec_type": kind, "tags": {"language": "deu"}} for kind in ("video", "audio")
-    ]
-    monkeypatch.setattr("ffmpeg.probe", lambda _: {"streams": streams})
+def test_an_episode_saved_like_a_film_is_found(page, tmp_path, transfers):
     url = page("arcane-s02e09", "Arcane S02E09")
     old = tmp_path / "Arcane S02E09 (2021)" / "Arcane S02E09 (2021).mkv"
     old.parent.mkdir()
-    old.touch()
+    old.write_text(f"aniworld_episode_url={url}")
     assert FilmPalastEpisode(url, selected_path=str(tmp_path))._episode_path == old
 
 
@@ -143,6 +139,18 @@ def test_web_lists_every_season_and_episode(page):
     ]
 
 
+def test_episode_ticks_require_the_right_release(page, downloads, transfers):
+    url = page("arcane-s02e09", "Arcane S02E09", SLUGS)
+    FilmPalastEpisode(url).download()
+    other = downloads / "Arcane/Season 02/Arcane S02E001.mkv"
+    other.write_text(f"aniworld_episode_url={BASE}arcane-2026-s02e01")
+    rows = api_media._single_page_episodes(resolve_provider(url), url)
+    assert [(row["episode_number"], row["downloaded"]) for row in rows] == [
+        (1, False),
+        (9, True),
+    ]
+
+
 def test_web_lists_the_page_itself_without_an_episode_list(page):
     url = page("arcane-s02e09", "Arcane S02E09")
     seasons = api_media._single_page_seasons(resolve_provider(url), url)
@@ -201,12 +209,12 @@ def test_collisions_preserve_the_first_episode(
     assert path.read_text() == f"aniworld_episode_url={url}"
 
 
-@pytest.mark.parametrize("source", ["arcane-s02e09", "arcane-s02e08", None])
+@pytest.mark.parametrize("source", ["arcane-s02e09", "arcane-s02e08"])
 def test_legacy_reuse_requires_a_matching_source(page, transfers, downloads, source):
     url = page("arcane-s02e09", "Arcane S02E09")
     old = downloads / "Arcane S02E09 (2021)" / "Arcane S02E09 (2021).mkv"
     old.parent.mkdir()
-    comment = f"aniworld_episode_url={BASE}{source}" if source else ""
+    comment = f"aniworld_episode_url={BASE}{source}"
     old.write_text(comment)
     episode = FilmPalastEpisode(url)
     assert episode._episode_path == old
@@ -217,6 +225,30 @@ def test_legacy_reuse_requires_a_matching_source(page, transfers, downloads, sou
             episode.download()
     assert not transfers
     assert old.read_text() == comment
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_untagged_film_style_episode_stays_in_place(
+    page, transfers, downloads, occupied
+):
+    url = page("arcane-s02e09", "Arcane S02E09")
+    old = downloads / "Arcane S02E09 (2021)" / "Arcane S02E09 (2021).mkv"
+    old.parent.mkdir()
+    old.write_bytes(b"old movie-style download")
+    target = downloads / "Arcane/Season 02/Arcane S02E009.mkv"
+    if occupied:
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"unknown")
+        with pytest.raises(ValueError, match="source conflict: .*has no source tag"):
+            FilmPalastEpisode(url).download()
+        assert not transfers
+        assert target.read_bytes() == b"unknown"
+    else:
+        FilmPalastEpisode(url).download()
+        FilmPalastEpisode(url).download()
+        assert len(transfers) == 1
+        assert target.read_text() == f"aniworld_episode_url={url}"
+    assert old.read_bytes() == b"old movie-style download"
 
 
 def test_selected_text_and_only_valid_siblings_are_listed(monkeypatch):

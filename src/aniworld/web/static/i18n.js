@@ -59,6 +59,7 @@
       "index.search_failed": "Suche fehlgeschlagen",
       "index.load_failed": "Titel konnte nicht geladen werden",
       "index.episodes_failed": "Episoden konnten nicht geladen werden.",
+      "index.lists_failed": "Laden fehlgeschlagen ({items}). Bitte erneut versuchen.",
       "index.not_available": "[Nicht verfügbar]",
       "index.season": "Staffel",
       "index.movies": "Filme",
@@ -187,7 +188,7 @@
       "settings.enable_sto_hint": "Serien. Die zweite Seite, für die diese App gebaut ist.",
       "settings.enable_megakino_hint": "Filme und Serien auf Deutsch.",
       "settings.enable_moflix_hint": "Filme und Serien auf Deutsch.",
-      "settings.enable_filmpalast_hint": "Filme auf Deutsch und Englisch.",
+      "settings.enable_filmpalast_hint": "Filme auf Deutsch und Englisch sowie Serien mit Staffelauswahl.",
       "settings.enable_filmo_hint": "Filme auf Deutsch und Englisch.",
       "settings.enable_mangafire_hint":
         "Manga, gespeichert als einzelne Bilder oder als CBZ- oder EPUB-Dateien für verfügbare Bände, sonst Kapitel.",

@@ -322,3 +322,90 @@ def test_an_old_mistagged_english_release_is_left_alone(site, monkeypatch, downl
     with pytest.raises(FileExistsError):
         _ = conflict._episode_path
     assert common._media_title(conflict) == "Iron Lung ENGLISH (2026)"
+
+
+@pytest.mark.parametrize("folders", ["0", "1"])
+def test_ambiguous_german_movie_gets_one_verified_copy(
+    site, monkeypatch, downloads, episode_transfers, folders
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", folders)
+    streams = []
+
+    def stream(movie):
+        streams.append(movie.redirect_url)
+        return "https://example.test/stream"
+
+    monkeypatch.setattr(FilmPalastEpisode, "stream_url", property(stream))
+    folder = downloads / "Harbor (2026)" if folders == "1" else downloads
+    folder.mkdir(exist_ok=True)
+    old = folder / "Harbor (2026).mkv"
+    old.write_bytes(b"possibly English with a German audio tag")
+    for slug in ("harbor-english", "harbor"):
+        movie = FilmPalastEpisode(BASE + slug, selected_language=GERMAN)
+        movie.download()
+        assert movie._episode_path.stem == "Harbor GERMAN (2026)"
+        assert movie._episode_path.read_text() == f"aniworld_episode_url={BASE}harbor"
+        assert common._media_title(movie) == "Harbor (2026)"
+        # Once the German copy exists, the English page can go offline.
+        site.failing.add("harbor-english")
+    assert streams == ["https://voe.sx/de"]
+    assert len(episode_transfers) == 1
+    assert old.read_bytes() == b"possibly English with a German audio tag"
+
+
+def test_legacy_german_movie_with_a_distinct_english_title_is_reused(
+    site, monkeypatch, downloads, episode_transfers
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", "0")
+    old = downloads / "Avengers Doomsday (2026).mkv"
+    old.write_bytes(b"untagged German")
+    movie = FilmPalastEpisode(BASE + "avengers-doomsday", selected_language=GERMAN)
+    movie.download()
+    assert movie._episode_path == old
+    assert old.read_bytes() == b"untagged German"
+    assert not episode_transfers
+
+
+def test_a_replaced_legacy_movie_is_rechecked_before_download(
+    site, monkeypatch, downloads, episode_transfers
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", "0")
+    monkeypatch.setattr(FilmPalastEpisode, "stream_url", "https://example.test/stream")
+    old = downloads / "Avengers Doomsday (2026).mkv"
+    old.write_bytes(b"untagged German")
+    movie = FilmPalastEpisode(BASE + "avengers-doomsday", selected_language=GERMAN)
+    assert movie._episode_path == old
+    replacement = f"aniworld_episode_url={BASE}other"
+    old.write_text(replacement)
+    movie.download()
+    assert old.read_text() == replacement
+    assert len(episode_transfers) == 1
+    assert movie._episode_path.read_text() == f"aniworld_episode_url={movie.url}"
+
+
+def test_verified_plain_german_movie_needs_no_lookup_or_duplicate(
+    site, monkeypatch, episode_transfers
+):
+    monkeypatch.setattr(FilmPalastEpisode, "stream_url", "https://example.test/stream")
+    for _ in range(2):
+        movie = FilmPalastEpisode(BASE + "harbor", selected_language=GERMAN)
+        movie.download()
+        assert movie._episode_path.stem == "Harbor (2026)"
+        assert movie._episode_path.read_text() == f"aniworld_episode_url={BASE}harbor"
+    assert len(episode_transfers) == 1
+    assert site.requested == ["harbor", "harbor"]
+
+
+def test_occupied_german_alternate_is_not_assumed_safe(
+    site, monkeypatch, downloads, episode_transfers
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_FOLDER", "0")
+    old = downloads / "Harbor (2026).mkv"
+    old.write_bytes(b"ambiguous")
+    alternate = downloads / "Harbor GERMAN (2026).mkv"
+    alternate.write_bytes(b"unknown")
+    with pytest.raises(FileExistsError):
+        FilmPalastEpisode(BASE + "harbor", selected_language=GERMAN).download()
+    assert not episode_transfers
+    assert old.read_bytes() == b"ambiguous"
+    assert alternate.read_bytes() == b"unknown"

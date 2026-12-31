@@ -221,7 +221,7 @@
     grid.innerHTML = items
       .map((item) => {
         const title = decodeEntities(item.title);
-        const badge = isDownloaded(title)
+        const badge = (item.downloaded ?? isDownloaded(title))
           ? '<span class="downloaded-badge">&#10003;</span>'
           : "";
         const subtitle = item.genre
@@ -479,12 +479,14 @@
   function resetModal() {
     el("seriesPoster").removeAttribute("src");
     episodeSpinner.classList.remove("active");
+    downloadAllBtn.disabled = downloadSelectedBtn.disabled = false;
     el("seriesTitle").textContent = "";
     el("seriesGenres").textContent = "";
     el("seriesYear").textContent = "";
     el("seriesDesc").textContent = "";
     accordion.innerHTML = "";
     selectAll.checked = false;
+    seasons = [];
     episodeCache = {};
     episodeLoads = {};
     availableProviders = null;
@@ -524,7 +526,10 @@
   // sees the first episode, so this can be switched off in the settings.
   function restrictLanguages() {
     if (!availableProviders || window.SHOW_ALL_LANGUAGES) return;
-    const offered = Object.keys(availableProviders);
+    // A failed BurningSeries listing must not silently switch the user's dub.
+    const offered = Object.keys(availableProviders).concat(
+      seasons.flatMap((season) => season.failedLanguages || [])
+    );
     if (!offered.length) return;
 
     const previous = languageSelect.value;
@@ -728,8 +733,13 @@
     return url;
   }
 
+  function seasonReady(index) {
+    return Boolean(episodeCache[index]) &&
+      !seasons[index].failedLanguages?.includes(languageSelect.value);
+  }
+
   function loadEpisodes(index, token = openToken) {
-    if (episodeCache[index]) return Promise.resolve(episodeCache[index]);
+    if (seasonReady(index)) return Promise.resolve(episodeCache[index]);
     if (episodeLoads[index]) return episodeLoads[index];
 
     const season = seasons[index];
@@ -739,17 +749,28 @@
     episodeLoads[index] = apiFetch(episodesUrl(season))
       .then(async (data) => {
         if (token !== openToken) return [];
-        const episodes = data.episodes || [];
+        const episodes = data.episodes;
+        if (!Array.isArray(episodes)) throw new Error("Missing episode list");
+        // These sites count the actual links on the title page. A second
+        // request can still return a truncated list with HTTP 200.
+        if (
+          ["filmpalast", "megakino"].includes(currentSite) &&
+          episodes.length < season.episode_count
+        ) {
+          throw new Error("Incomplete episode list");
+        }
+        season.failedLanguages = data.failed_languages || [];
         if (currentSite === "burningseries" && episodes.length) {
           await loadBurningSeriesProviders(episodes, token);
           if (token !== openToken) return [];
         }
-        episodeCache[index] = episodes;
         renderEpisodes(index, episodes);
+        episodeCache[index] = episodes;
         return episodes;
       })
       .catch(() => {
         if (token === openToken) {
+          delete episodeCache[index];
           body.innerHTML = `<div class="accordion-message">${t("index.episodes_failed", "Failed to load episodes.")}</div>`;
         }
         return [];
@@ -788,6 +809,11 @@
       return;
     }
 
+    // A retried BurningSeries language can change the preferred URL of an
+    // episode. Keep the selection by its number within this season.
+    const checked = new Set(
+      Array.from(body.querySelectorAll("input:checked"), (box) => box.dataset.episode)
+    );
     const manga = currentSite === "mangafire";
     body.innerHTML = episodes
       .map((episode) => {
@@ -807,7 +833,8 @@
 
         return `
           <div class="episode-item">
-            <input type="checkbox" value="${esc(value)}" data-season="${index}"${extra} />
+            <input type="checkbox" value="${esc(value)}" data-season="${index}"${extra}
+              data-episode="${esc(episode.episode_number)}"${checked.has(String(episode.episode_number)) ? " checked" : ""} />
             <span class="ep-num">${manga ? "P" : "E"}${episode.episode_number}</span>
             ${done}
             <div class="ep-main">${title}${renderBadges(episode.available_languages)}</div>
@@ -831,7 +858,7 @@
     const section = header.closest(".season-section");
     const index = Number(section.dataset.index);
     const body = section.querySelector(".season-body");
-    if (!body.classList.contains("expanded") && !episodeCache[index]) {
+    if (!body.classList.contains("expanded") && !seasonReady(index)) {
       await loadEpisodes(index);
     }
     header.classList.toggle("expanded");
@@ -841,8 +868,14 @@
   accordion.addEventListener("change", async (event) => {
     const seasonAll = event.target.dataset.seasonAll;
     if (seasonAll !== undefined) {
+      const token = openToken;
       const index = Number(seasonAll);
-      if (!episodeCache[index]) await loadEpisodes(index);
+      if (!seasonReady(index)) await loadEpisodes(index);
+      if (token !== openToken) return;
+      if (!seasonReady(index)) {
+        event.target.checked = false;
+        return;
+      }
       el(`seasonBody-${index}`)
         .querySelectorAll("input[type=checkbox]")
         .forEach((box) => {
@@ -854,31 +887,46 @@
 
   function syncSelectAll() {
     const boxes = accordion.querySelectorAll(".episode-item input[type=checkbox]");
-    selectAll.checked = boxes.length > 0 && Array.from(boxes).every((box) => box.checked);
+    selectAll.checked = boxes.length > 0 && seasons.every((_, i) => seasonReady(i)) &&
+      Array.from(boxes).every((box) => box.checked);
   }
 
   selectAll.addEventListener("change", async () => {
     const token = openToken;
-    if (selectAll.checked) await loadAllSeasons();
+    if (selectAll.checked && !(await loadSeasons())) {
+      if (token === openToken) selectAll.checked = false;
+      return;
+    }
     if (token !== openToken) return;
     accordion.querySelectorAll("input[type=checkbox]").forEach((box) => {
       box.checked = selectAll.checked;
     });
   });
 
-  async function loadAllSeasons() {
+  async function loadSeasons(all = true) {
     const token = openToken;
+    const indices = all
+      ? seasons.map((_, i) => i)
+      : [...new Set(Array.from(accordion.querySelectorAll(selector(false)), (box) => Number(box.dataset.season)))];
     // Keep enough parallelism for a responsive modal without starting one
     // source-site request per season at the same time as a background download.
     let nextIndex = 0;
     async function worker() {
-      while (token === openToken && nextIndex < seasons.length) {
-        const index = nextIndex++;
-        await loadEpisodes(index);
+      while (token === openToken && nextIndex < indices.length) {
+        await loadEpisodes(indices[nextIndex++]);
       }
     }
-    const workerCount = Math.min(2, seasons.length);
+    const workerCount = Math.min(2, indices.length);
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    if (token !== openToken) return false;
+    const failed = indices.filter((i) => !seasonReady(i));
+    if (failed.length) {
+      showToast(t("index.lists_failed", "Could not load {items}. Please try again.", {
+        items: failed.map((i) => seasonLabel(seasons[i])).join(", ")
+      }));
+      return false;
+    }
+    return true;
   }
 
   /* ===== Download ===== */
@@ -909,14 +957,25 @@
   }
 
   async function startDownload(all) {
-    if (all) {
-      const token = openToken;
-      episodeSpinner.classList.add("active");
-      await loadAllSeasons();
-      if (token !== openToken) return;
-      episodeSpinner.classList.remove("active");
+    const token = openToken;
+    downloadAllBtn.disabled = downloadSelectedBtn.disabled = true;
+    try {
+      if (all || currentSite === "burningseries") {
+        episodeSpinner.classList.add("active");
+        if (!(await loadSeasons(all)) || token !== openToken) return;
+      }
+      await queueEpisodes(all);
+    } catch (error) {
+      if (token === openToken) showToast(error.message);
+    } finally {
+      if (token === openToken) {
+        episodeSpinner.classList.remove("active");
+        downloadAllBtn.disabled = downloadSelectedBtn.disabled = false;
+      }
     }
+  }
 
+  async function queueEpisodes(all) {
     const episodes = collectEpisodes(all);
     if (!episodes.length) {
       showToast(
@@ -960,18 +1019,9 @@
       }
     }
 
-    downloadAllBtn.disabled = true;
-    downloadSelectedBtn.disabled = true;
-    try {
-      await apiSend("/api/download", "POST", body);
-      showToast([t("index.queued", "Added to download queue"), skipped].filter(Boolean).join(" "));
-      if (window.refreshQueue) window.refreshQueue();
-    } catch (error) {
-      showToast(error.message);
-    } finally {
-      downloadAllBtn.disabled = false;
-      downloadSelectedBtn.disabled = false;
-    }
+    await apiSend("/api/download", "POST", body);
+    showToast([t("index.queued", "Added to download queue"), skipped].filter(Boolean).join(" "));
+    if (window.refreshQueue) window.refreshQueue();
   }
 
   downloadSelectedBtn.addEventListener("click", () => startDownload(false));

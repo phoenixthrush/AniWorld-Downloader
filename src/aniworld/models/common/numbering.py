@@ -9,6 +9,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -190,10 +191,39 @@ def _read_sources(files):
     return dict(zip(files, _reader_pool.map(_episode_source, files)))
 
 
+class SourceConflict(Enum):
+    UNREADABLE = "could not be read"
+    UNTAGGED = "has no source tag"
+    DIFFERENT = "was downloaded from a different source"
+
+
+def episode_source_conflict(path, url):
+    """Only a successful probe can distinguish a legacy file from a read error."""
+    source = _episode_source(path)
+    if source is _UNREADABLE_SOURCE:
+        return SourceConflict.UNREADABLE
+    if source is None:
+        return SourceConflict.UNTAGGED
+    if not source or _episode_identity(source) != _episode_identity(url):
+        return SourceConflict.DIFFERENT
+    return None
+
+
 def episode_file_matches_source(path, url):
     """Check a recorded source URL, including SerienStream's mirror domains."""
-    source = episode_url_from_file(path)
-    return bool(source and _episode_identity(source) == _episode_identity(url))
+    return episode_source_conflict(path, url) is None
+
+
+def tagged_episode_urls(files, urls, *, whole_page=False):
+    """Match exact episode sources, or any selector on a MegaKino season card."""
+    sources = {
+        source for source in _read_sources(files).values() if isinstance(source, str)
+    }
+    if whole_page:
+        sources = {source.partition("#")[0] for source in sources if "#mkep=" in source}
+    identities = {_episode_identity(source) for source in sources}
+    identities.discard(None)
+    return {url for url in urls if _episode_identity(url) in identities}
 
 
 def downloaded_episode_owners(

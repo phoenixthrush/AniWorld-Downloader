@@ -33,7 +33,7 @@ from ...config import (
 )
 from ...extractors.common import ProviderUnavailable
 from .http import PlayerLinkGone, PlayerVerificationTimeout
-from .numbering import EPISODE_URL_PREFIX, episode_file_matches_source
+from .numbering import EPISODE_URL_PREFIX, episode_source_conflict
 
 # Precompile regex for forbidden filename characters
 FORBIDDEN_CHARS = re.compile(r'[<>:"/\\|?*]')
@@ -157,7 +157,7 @@ def _finalize_resolution_naming(self):
             self, number, padding=padding, legacy_folders=legacy_folders
         )
     if new_path != old_path:
-        if new_path.exists():
+        if os.path.lexists(new_path):
             raise ValueError(f"Resolution output path already exists: {new_path}")
         new_path.parent.mkdir(parents=True, exist_ok=True)
         os.replace(old_path, new_path)
@@ -777,14 +777,12 @@ class _EpisodeSourceConflict(ValueError):
 def _verify_download_target(owner, path, *, must_exist=False):
     """Only reuse an existing file when its model's required source tag matches."""
     source = getattr(owner, "_episode_source_url", None)
-    if (
-        source
-        and (must_exist or os.path.lexists(path))
-        and not episode_file_matches_source(path, source)
-    ):
+    if not source or not (must_exist or os.path.lexists(path)):
+        return
+    if conflict := episode_source_conflict(path, source):
         raise _EpisodeSourceConflict(
-            f"Episode source conflict: {path} belongs to another episode or its "
-            "source could not be verified. Check the file or choose another folder."
+            f"Episode source conflict: {path} {conflict.value}. "
+            "Check the file or choose another folder."
         )
 
 

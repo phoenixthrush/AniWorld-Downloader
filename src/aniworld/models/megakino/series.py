@@ -79,6 +79,19 @@ def get_megakino_domain():
     return domain
 
 
+def megakino_show_title(title):
+    return _SEASON_SUFFIX.sub("", title or "")
+
+
+def megakino_season_number(title, url):
+    """Return an explicit season marker, also available on some search cards."""
+    slug = urlparse(url).path.rstrip("/").rpartition("/")[2].removesuffix(".html")
+    for text in (title or "", slug.replace("-", " ")):
+        if match := _SEASON_SUFFIX.search(text):
+            return int(match[1] or match[2])
+    return None
+
+
 class MegaKinoEpisode(TemplateEpisodePaths):
     def __init__(
         self,
@@ -693,11 +706,8 @@ class MegaKinoEpisode(TemplateEpisodePaths):
     @property
     def season_number(self):
         """The season of a serial page, which the site only names in its title."""
-        slug = urlparse(self.url).path.rpartition("/")[2].removesuffix(".html")
-        for text in (self.title_cleaned or "", slug.replace("-", " ")):
-            if match := _SEASON_SUFFIX.search(text):
-                return int(match[1] or match[2])
-        return 1
+        number = megakino_season_number(self.title_cleaned, self.url)
+        return number if number is not None else 1
 
     @property
     def series_episodes(self):
@@ -998,7 +1008,7 @@ class MegaKinoEpisode(TemplateEpisodePaths):
                 self.title_cleaned, year=self.release_year, episode=number
             )
         # The site sometimes gives each season a different year.
-        show = _SEASON_SUFFIX.sub("", self.title_cleaned or "")
+        show = megakino_show_title(self.title_cleaned)
         return self._template_path(show, season=season, episode=number)
 
     def _legacy_episode_paths(self, suffix):

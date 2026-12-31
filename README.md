@@ -84,7 +84,7 @@ See the [supported sites documentation](https://www.phoenixthrush.com/AniWorld-D
 | Filmo | Movies | CLI, Python, Web UI | Enabled |
 | Moflix | Movies and series | CLI, Python, Web UI | Disabled |
 | MangaFire | Manga | CLI, Python, Web UI | Enabled |
-| FilmPalast | Movies | CLI, Python, Web UI | Enabled |
+| FilmPalast | Movies and series | CLI, Python, Web UI | Enabled |
 | Hanime | Adult animation | CLI, Python, Web UI | Disabled |
 | HentaiTV | Adult animation | CLI, Python, Web UI | Disabled |
 | AnimeIDHentai | Adult animation | CLI, Python | No tab |
@@ -93,6 +93,10 @@ See the [supported sites documentation](https://www.phoenixthrush.com/AniWorld-D
 | BurningSeries | Series | CLI, Python, Web UI | Disabled |
 
 "Disabled by default" refers to Web UI visibility; direct CLI URLs remain accepted. Hanime (`hanime.tv`), HentaiTV (`hentai.tv`) and HentaiHaven (`hentaihaven.xxx`) have optional Web UI tabs, enabled with `ANIWORLD_ENABLE_HTV=1`, `ANIWORLD_ENABLE_HENTAITV=1` and `ANIWORLD_ENABLE_HENTAIHAVEN=1`. AnimeIDHentai (`animeidhentai.com`) supports direct CLI URLs and Python use. See [adult-site usage](https://www.phoenixthrush.com/AniWorld-Downloader-Docs/usage#adult-site-backends) for examples.
+
+For FilmPalast series, the CLI downloads the episode in the supplied URL. Use the Web UI to select episodes across seasons.
+
+When upgrading from v.5.8.5, keep enough space for a second copy of older MegaKino and FilmPalast episodes. If an old file has no source tag, the downloader leaves it in place and saves a verified copy under the new series path. If that path already contains an unverified or different episode, choose another download folder. FilmPalast movies that could have been saved in English with a German audio tag get a separate `GERMAN` copy on the first German request.
 
 ### Stream Hosters
 

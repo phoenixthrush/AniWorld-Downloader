@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+from niquests.exceptions import HTTPError
+
 from ...config import (
     BS_HOST_PATTERN,
     DEFAULT_USER_AGENT,
@@ -292,6 +294,8 @@ class BurningSeriesEpisode(_BSLanguageMixin):
             else 1
         )
         self.__epslug = parts[3] if len(parts) > 3 else ""
+        self.__page_language = parts[4] if len(parts) > 4 else ""
+        self.__listed_paths = {}
         if episode_number is not None:
             self.__episode_number = episode_number
         else:
@@ -398,6 +402,8 @@ class BurningSeriesEpisode(_BSLanguageMixin):
             url = self.language_urls.get(self.selected_language)
             return urlparse(url).path if url else None
         lang = _bs_lang(self.selected_language)
+        if lang in self.__listed_paths:
+            return self.__listed_paths[lang]
         return f"/serie/{self.__slug}/{self.__season_number}/{self.__epslug}/{lang}"
 
     @property
@@ -429,6 +435,60 @@ class BurningSeriesEpisode(_BSLanguageMixin):
         path = self._episode_page_path()
         if not path:
             return {}
+        lang = _bs_lang(self.selected_language)
+        # A direct URL can contain an old or translated episode title. The
+        # site can serve the right page with links under its current slug.
+        direct = self.language_urls is None and lang not in self.__listed_paths
+        missing_page = None
+        try:
+            providers = self._page_providers(path)
+        except HTTPError as exc:
+            if not direct or getattr(exc.response, "status_code", None) != 404:
+                raise
+            missing_page = exc
+            providers = {}
+        if (
+            not providers
+            and direct
+            and (
+                missing_page is not None
+                or lang != self.__page_language
+                or self.selected_language in self.language_labels
+            )
+        ):
+            listed = self._listed_episode_path(lang)
+            if listed and listed != path:
+                self.__listed_paths[lang] = listed
+                # The response may already contain the canonical player links.
+                if missing_page is None:
+                    providers = self._page_providers(listed)
+                if not providers:
+                    self.__html = None
+                    providers = self._page_providers(listed)
+            elif missing_page is not None:
+                raise missing_page
+        if not providers:
+            return {}
+
+        language = INVERSE_LANG_LABELS[self.selected_language]
+        return {LANG_KEY_MAP[language]: providers}
+
+    def _listed_episode_path(self, lang):
+        if not re.match(r"^\d+(?:-|$)", self.__epslug):
+            return None
+        season = self.season or BurningSeriesSeason(
+            f"{bs_current_base()}/serie/{self.__slug}/{self.season_number}"
+        )
+        return next(
+            (
+                path
+                for number, path in season._numbered_paths(lang)
+                if number == self.episode_number
+            ),
+            None,
+        )
+
+    def _page_providers(self, path):
         providers = {}
         # The page also links every other episode's hosters, and it serves
         # another language when the requested one is missing, so only take
@@ -442,11 +502,7 @@ class BurningSeriesEpisode(_BSLanguageMixin):
             if provider:
                 providers.setdefault(provider, href.strip())
 
-        if not providers:
-            return {}
-
-        language = INVERSE_LANG_LABELS[self.selected_language]
-        return {LANG_KEY_MAP[language]: providers}
+        return providers
 
     provider_link = dubbed_provider_link
     available_providers = available_dubbed_providers
@@ -561,10 +617,17 @@ class BurningSeriesSeason(_BSLanguageMixin):
             for m in re.finditer(
                 rf'<td><a href="(?:https?://{BS_HOST_PATTERN}/|/)?(serie/{re.escape(slug)}/({self.season_number})/([^"/]+)/{lang})"',
                 table.group(1),
+                re.IGNORECASE,
             ):
                 rows.append((m.group(1), int(m.group(2)), m.group(3)))
         self.__episode_rows[lang] = rows
         return rows
+
+    def _numbered_paths(self, lang):
+        for path, _, epslug in self._episode_rows(lang):
+            match = re.match(r"(\d+)(?:-|$)", epslug)
+            if match:
+                yield int(match[1]), f"/{path}"
 
     @property
     def episodes(self):
@@ -575,13 +638,9 @@ class BurningSeriesSeason(_BSLanguageMixin):
         # episode number identifies a row within this series and season.
         by_number = {}
         for label, code in _BS_LANGS.items():
-            for path, _, epslug in self._episode_rows(code):
-                match = re.match(r"(\d+)(?:-|$)", epslug)
-                if not match:
-                    continue
-                number = int(match[1])
+            for number, path in self._numbered_paths(code):
                 urls = by_number.setdefault(number, {})
-                urls.setdefault(label, f"{bs_current_base()}/{path}")
+                urls.setdefault(label, f"{bs_current_base()}{path}")
 
         if not self.__episode_rows:
             raise RuntimeError("Could not load any BurningSeries language page.")
@@ -601,6 +660,15 @@ class BurningSeriesSeason(_BSLanguageMixin):
         if len(self.__episode_rows) == len(_BS_LANGS):
             self.__episodes = episodes
         return episodes
+
+    @property
+    def failed_languages(self):
+        """Which language pages failed during the last episode listing."""
+        return [
+            label
+            for label, code in _BS_LANGS.items()
+            if code not in self.__episode_rows
+        ]
 
     @property
     def episode_count(self):

@@ -23,6 +23,7 @@ from ...models.filmpalast_to.episode import (
     series_by_url,
 )
 from ...models.mangafire_to.series import _get as get_mangafire
+from ...models.megakino.series import megakino_season_number, megakino_show_title
 from ...models.moflix_stream.http import MoflixError
 from ...providers import normalize_url, resolve_provider
 from ...search import (
@@ -121,12 +122,36 @@ def search():
             ]
             if site == "filmpalast":
                 results = _one_per_show(results)
+            elif site == "megakino":
+                results = _megakino_badges(results)
     except MoflixError as exc:
         return jsonify({"error": str(exc)}), 502
     except Exception as exc:
         logger.warning("Search on %s failed (%s)", site, type(exc).__name__)
         return jsonify({"error": f"Search on {site} failed. Please try again."}), 502
     return jsonify({"results": results})
+
+
+def _megakino_badges(results):
+    """Season cards share a folder. Check their page IDs without fetching the pages."""
+    pages = {
+        item["url"]: item["title"]
+        for item in results
+        if "/serials/" in item["url"]
+        or megakino_season_number(item["title"], item["url"]) is not None
+    }
+    titles = set(pages.values())
+    downloaded = media.downloaded_by_source(
+        titles | {megakino_show_title(title) for title in titles},
+        pages,
+        whole_page=True,
+    )
+    return [
+        {**item, "downloaded": item["url"] in downloaded}
+        if item["url"] in pages
+        else item
+        for item in results
+    ]
 
 
 def _one_per_show(results):
@@ -378,7 +403,13 @@ def episodes():
             return jsonify({"episodes": _mangafire_pages(provider, url, series_url)})
         if provider.name in media.SELF_HOSTED_LANGUAGES:
             return jsonify({"episodes": _self_hosted_episodes(provider, url)})
-        return jsonify({"episodes": _season_episodes(provider, url, series_url)})
+        failed_languages = []
+        rows = _season_episodes(
+            provider, url, series_url, failed_languages=failed_languages
+        )
+        if failed_languages:
+            return jsonify({"episodes": rows, "failed_languages": failed_languages})
+        return jsonify({"episodes": rows})
     except Exception as exc:
         if provider is not None and provider.name == "HanimeTV":
             logger.warning("Hanime episodes fallback for %s: %s", url, exc)
@@ -402,9 +433,10 @@ def _single_page_episodes(provider, url):
     episode = provider.episode_cls(url=url, selected_language="German Dub")
 
     if provider.name == "MegaKino" and episode.is_series:
-        return [
+        titles = {episode.title_cleaned, megakino_show_title(episode.title_cleaned)}
+        rows = [
             _episode_row(
-                f"{url}#mkep={entry['number']}",
+                f"{episode.url}#mkep={entry['number']}",
                 entry["number"],
                 ["German Dub"] if entry["providers"] else [],
                 entry["label"] or None,
@@ -412,11 +444,12 @@ def _single_page_episodes(provider, url):
             for entry in episode.series_episodes
         ]
 
-    if provider.name == "FilmPalast" and episode.is_series:
+    elif provider.name == "FilmPalast" and episode.is_series:
         # Only the current page lists its players. Leave the others unlabelled
         # rather than making an extra request for every linked episode.
         languages = media.language_labels(episode.provider_data)
-        return [
+        titles = {episode.series_title}
+        rows = [
             _episode_row(
                 entry.url,
                 entry.number,
@@ -426,14 +459,20 @@ def _single_page_episodes(provider, url):
             if entry.season == episode.season_number
         ]
 
-    try:
-        languages = media.language_labels(episode.provider_data)
-    except Exception as exc:
-        logger.warning("%s language detection failed: %s", provider.name, exc)
-        languages = ["German Dub"]
+    else:
+        try:
+            languages = media.language_labels(episode.provider_data)
+        except Exception as exc:
+            logger.warning("%s language detection failed: %s", provider.name, exc)
+            languages = ["German Dub"]
 
-    title = getattr(episode, "title_cleaned", None) or getattr(episode, "title", "")
-    return [_episode_row(url, 1, languages, title)]
+        title = getattr(episode, "title_cleaned", None) or getattr(episode, "title", "")
+        return [_episode_row(url, 1, languages, title)]
+
+    downloaded = media.downloaded_by_source(titles, (row["url"] for row in rows))
+    for row in rows:
+        row["downloaded"] = row["url"] in downloaded
+    return rows
 
 
 def _resolve_series(provider, url, series_url):
@@ -452,7 +491,7 @@ def _resolve_series(provider, url, series_url):
         return None
 
 
-def _season_episodes(provider, url, series_url):
+def _season_episodes(provider, url, series_url, *, failed_languages=None):
     found = _resolve_series(provider, url, series_url)
 
     if provider.name == "HanimeTV":
@@ -477,6 +516,8 @@ def _season_episodes(provider, url, series_url):
             season_languages = ["German Dub"]
 
     episodes = season.episodes
+    if provider.name == "BurningSeries" and failed_languages is not None:
+        failed_languages.extend(season.failed_languages)
     downloaded_urls = media.downloaded_episode_urls(found, episodes) if found else set()
     results = []
     for episode in episodes:
@@ -615,7 +656,7 @@ def _mangafire_pages(provider, url, series_url):
 def _burningseries_provider_data(provider, url):
     """A page only lists its own language's hosters, so read each offered one."""
     provider_data = {}
-    offered = media.BADGE_ORDER
+    offered = set(media.BADGE_ORDER)
     error = None
     for language in media.BADGE_ORDER:
         if language == "English Sub" and english_sub_disabled():
@@ -625,7 +666,8 @@ def _burningseries_provider_data(provider, url):
         try:
             episode = provider.episode_cls(url=url, selected_language=language)
             provider_data.update(episode.provider_data)
-            offered = episode.language_labels
+            # A translated page can lack the selector. Keep earlier exclusions.
+            offered.intersection_update(episode.language_labels)
         except Exception as exc:
             logger.warning("%s providers failed for %s: %s", language, url, exc)
             error = exc
@@ -850,11 +892,14 @@ def genre():
     if data is None:
         return jsonify({"error": f"Failed to fetch genre {slug}"}), 500
 
+    results = data["results"]
+    if site == "megakino":
+        results = _megakino_badges(results)
     return jsonify(
         {
             "results": [
                 {**item, "poster_url": media.proxy_image(item.get("poster_url", ""))}
-                for item in data["results"]
+                for item in results
             ],
             "has_more": data["has_more"],
             "page": page,
@@ -963,6 +1008,8 @@ def _make_browse_view(key, fetch):
             results = None
         if results is None:
             return jsonify({"error": f"Failed to fetch {key.replace('_', ' ')}"}), 500
+        if key == "popular_movies":
+            results = _megakino_badges(results)
         return jsonify(
             {
                 "results": [

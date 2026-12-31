@@ -597,6 +597,51 @@ def test_burningseries_providers_cover_every_offered_language(
     assert fetched == requested
 
 
+@pytest.mark.parametrize("missing", ["empty", "fallback-selector", "404"])
+def test_burningseries_translated_episode_slug(client, monkeypatch, missing):
+    from aniworld.models.burningseries import series as bs
+
+    def fetch(path):
+        if path == "/serie/Demo/1/1-Nacht/de":
+            return (
+                '<select class="series-language"><option value="de"></option>'
+                '<option value="en"></option></select>'
+                f'<a href="{path}/VOE">VOE</a>'
+            )
+        if path == "/serie/Demo/1/1-Nacht/en":
+            if missing == "404":
+                response = niquests.Response()
+                response.status_code = 404
+                raise niquests.exceptions.HTTPError(response=response)
+            if missing == "fallback-selector":
+                return '<select class="series-language"><option value="de"></option></select>'
+            return '<a href="/serie/Demo/1/1-Nacht/de/VOE">German fallback</a>'
+        if path == "/serie/Demo/1/en":
+            return (
+                '<table class="episodes"><td><a href="/serie/Demo/1/11-Day/en">11</a></td>'
+                '<td><a href="/serie/Demo/1/1-Night/en">1</a></td></table>'
+            )
+        if path == "/serie/Demo/1/1-Night/en":
+            return f'<a href="{path}/Doodstream">Doodstream</a>'
+        pytest.fail(f"unexpected request for {path}")
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    url = "https://bs.cine.to/serie/Demo/1/1-Nacht/de"
+    result = client.get("/api/providers", query_string={"url": url})
+    assert result.get_json()["providers"] == {
+        "German Dub": ["VOE"],
+        "English Dub": ["Doodstream"],
+    }
+
+    episode = bs.BurningSeriesEpisode(
+        url, selected_language="English Dub", selected_provider="Doodstream"
+    )
+    assert episode.redirect_url == "/serie/Demo/1/1-Night/en/Doodstream"
+    assert episode._episode_page_path() == "/serie/Demo/1/1-Night/en"
+    episode.selected_language = "German Dub"
+    assert episode.available_providers() == ("VOE",)
+
+
 # ---------------------------------------------------------------------------
 # Browse rows
 # ---------------------------------------------------------------------------
@@ -884,6 +929,41 @@ def test_burningseries_dialog_uses_per_episode_languages_and_urls(client, monkey
     query["language"] = "Unknown"
     assert client.get("/api/providers", query_string=query).status_code == 400
     assert not calls
+
+
+def test_burningseries_reports_a_failed_language_without_hiding_the_others(
+    client, monkeypatch
+):
+    from aniworld.models.burningseries import series as bs
+
+    offline = True
+
+    def fetch(path):
+        if path == "/serie/Demo":
+            return "<h2>Demo</h2>"
+        code = path.rsplit("/", 1)[-1]
+        if code == "en" and offline:
+            raise ConnectionError("temporary")
+        if code not in ("de", "en"):
+            return '<table class="episodes"></table>'
+        return (
+            '<table class="episodes"><td>'
+            f'<a href="serie/Demo/1/1-Name/{code}">1</a></td></table>'
+        )
+
+    monkeypatch.setattr(bs, "bs_get_with_fallback", fetch)
+    query = {"url": "https://bs.cine.to/serie/Demo/1"}
+    partial = client.get("/api/episodes", query_string=query).get_json()
+    assert partial["failed_languages"] == ["English Dub"]
+    assert partial["episodes"][0]["available_languages"] == ["German Dub"]
+
+    offline = False
+    complete = client.get("/api/episodes", query_string=query).get_json()
+    assert "failed_languages" not in complete
+    assert complete["episodes"][0]["available_languages"] == [
+        "German Dub",
+        "English Dub",
+    ]
 
 
 def test_burningseries_failed_listing_is_distinct_from_an_empty_season(
