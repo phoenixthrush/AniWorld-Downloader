@@ -90,6 +90,33 @@ def merge_env(example_path: Path, env_path: Path):
             "ANIWORLD_MANGAFIRE_FORMAT", existing_values["MANGAFIRE_FORMAT"]
         )
 
+    # The single template named series; movies keep its chosen container.
+    defaults = {
+        m.group(1).strip(): m.group(2).strip()
+        for m in map(ENV_LINE_RE.match, example_lines)
+        if m
+    }
+    movie = defaults.get("ANIWORLD_MOVIE_NAMING_TEMPLATE", "")
+    movie_mp4 = re.sub(r"\.mkv(?=[\"']?$)", ".mp4", movie)
+    # Docker or the shell may still set the single template. It beats the .env
+    # defaults and the old .env key, but not a new key somebody edited.
+    process_template = os.environ.get("ANIWORLD_NAMING_TEMPLATE", "").strip()
+    if process_template:
+        migrated = {"ANIWORLD_SERIES_NAMING_TEMPLATE": process_template}
+        if process_template.strip("\"'").lower().endswith(".mp4") and movie:
+            migrated["ANIWORLD_MOVIE_NAMING_TEMPLATE"] = movie_mp4.strip("\"'")
+        for key, value in migrated.items():
+            current = existing_values.get(key, "").strip("\"'")
+            if current in ("", defaults.get(key, "").strip("\"'")):
+                os.environ.setdefault(key, value)
+    old_template = (
+        None if process_template else existing_values.get("ANIWORLD_NAMING_TEMPLATE")
+    )
+    if old_template:
+        existing_values.setdefault("ANIWORLD_SERIES_NAMING_TEMPLATE", old_template)
+        if old_template.strip("\"'").lower().endswith(".mp4") and movie:
+            existing_values.setdefault("ANIWORLD_MOVIE_NAMING_TEMPLATE", movie_mp4)
+
     merged_lines = []
     for line in example_lines:
         m = ENV_LINE_RE.match(line)

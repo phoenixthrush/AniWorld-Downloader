@@ -437,6 +437,13 @@ class FilmPalastEpisode(TemplateEpisodePaths):
         label = " ENGLISH" if page._is_english and not page._has_english_label else ""
         return page._release_title(label)
 
+    def _release_path(self, page, label="", tag=""):
+        """Where the movie template puts one dub's release."""
+        path = self._template_path(
+            f"{page.title_cleaned or 'Movie'}{label}", year=page.release_year
+        )
+        return path.with_name(f"{path.stem}{tag}{path.suffix}")
+
     def _reset_episode_path(self):
         super()._reset_episode_path()
         self.__movie_release = None
@@ -455,33 +462,37 @@ class FilmPalastEpisode(TemplateEpisodePaths):
         source = "https://filmpalast.to" + urlparse(page.url).path.rstrip("/")
         name = page._release_title()
         english = page._is_english
-        preferred = self._playback_title
+        url_label = " ENGLISH" if english and not page._has_english_label else ""
+        preferred = self._release_path(page, url_label)
 
         # Older downloads used just the title, even when only the URL marked
         # the release as English. Reuse a matching cut and leave others alone.
         code = "eng" if english else "deu"
         if page._has_english_label:
             # An earlier version could tag English audio as German.
-            alternate = f"{name} [eng]"
+            alternate = f"{name} [eng]", self._release_path(page, tag=" [eng]")
         else:
-            alternate = page._release_title(" ENGLISH" if english else " GERMAN")
+            label = " ENGLISH" if english else " GERMAN"
+            alternate = page._release_title(label), self._release_path(page, label)
         legacy_german = None
-        for candidate in (name, alternate):
-            path = self._movie_path(candidate)
-            if not path.is_file():
-                continue
-            existing = check_downloaded(path)
-            if existing["video_langs"] and code in existing["audio_langs"]:
-                conflict = episode_source_conflict(path, source)
-                if conflict is None:
-                    return path, source
-                if conflict is SourceConflict.UNTAGGED:
-                    if english or (candidate == alternate and legacy_german is None):
-                        return path, None
-                    if candidate == name:
-                        legacy_german = path
-            if candidate == name:
-                preferred = alternate
+        for candidate, target in ((name, self._release_path(page)), alternate):
+            # Older versions ignored the template and used the plain title.
+            old = self._movie_path(candidate, target.suffix)
+            for path in dict.fromkeys((target, old)):
+                if not path.is_file():
+                    continue
+                existing = check_downloaded(path)
+                if existing["video_langs"] and code in existing["audio_langs"]:
+                    conflict = episode_source_conflict(path, source)
+                    if conflict is None:
+                        return path, source
+                    if conflict is SourceConflict.UNTAGGED:
+                        if english or (candidate != name and legacy_german is None):
+                            return path, None
+                        if candidate == name:
+                            legacy_german = legacy_german or path
+                if path == self._release_path(page):
+                    preferred = alternate[1]
 
         # v5.8.5 could save a URL-only English cut as German under the same
         # name. Look up its sibling only if no verified copy was found.
@@ -489,10 +500,9 @@ class FilmPalastEpisode(TemplateEpisodePaths):
             other = self.counterpart if page is self else self
             if not other or other._has_english_label or other._release_title() != name:
                 return legacy_german, None
-        path = self._movie_path(preferred)
-        if os.path.lexists(path):
-            raise FileExistsError(f"Cannot safely reuse {path} for {code} audio")
-        return path, source
+        if os.path.lexists(preferred):
+            raise FileExistsError(f"Cannot safely reuse {preferred} for {code} audio")
+        return preferred, source
 
     @property
     def _episode_source_url(self):
@@ -501,17 +511,24 @@ class FilmPalastEpisode(TemplateEpisodePaths):
         )
 
     @property
+    def _numbers(self):
+        # A season's release year can differ from the show's first year.
+        return {"season": self.season_number, "episode": self.episode_number}
+
+    @property
     def _new_episode_path(self):
         if not self.is_series:
             return self._movie_release[0]
-        # A season's release year can differ from the show's first year.
-        return self._template_path(
-            self.series_title, season=self.season_number, episode=self.episode_number
-        )
+        return self._template_path(self.series_title, **self._numbers)
 
     def _legacy_episode_paths(self, suffix):
+        if not self.is_series:
+            return []
         # Episodes used to be saved like films. Never move an old download.
-        return [self._movie_path(self._playback_title)] if self.is_series else []
+        return [
+            *self._old_template_paths(self.series_title, **self._numbers),
+            self._movie_path(self._playback_title),
+        ]
 
     @property
     def _html(self):

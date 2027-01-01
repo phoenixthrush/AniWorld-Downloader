@@ -1,6 +1,7 @@
 """FilmPalast lists the English dub of a film as a separate "*ENGLISH*" page."""
 
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import niquests
@@ -409,3 +410,49 @@ def test_occupied_german_alternate_is_not_assumed_safe(
     assert not episode_transfers
     assert old.read_bytes() == b"ambiguous"
     assert alternate.read_bytes() == b"unknown"
+
+
+def test_dubs_stay_apart_under_a_custom_movie_template(
+    site, monkeypatch, downloads, episode_transfers
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_NAMING_TEMPLATE", "Films/{title}.mkv")
+    monkeypatch.setattr(FilmPalastEpisode, "stream_url", "https://example.test/stream")
+    for language, name in ((GERMAN, "Harbor"), (ENGLISH, "Harbor ENGLISH")):
+        movie = FilmPalastEpisode(BASE + "harbor", selected_language=language)
+        movie.download()
+        assert movie._episode_path == downloads / "Films" / f"{name}.mkv"
+    assert len(episode_transfers) == 2
+
+
+def test_a_finished_movie_gets_its_resolution_and_is_found_again(
+    site, monkeypatch, downloads, episode_transfers
+):
+    monkeypatch.setenv("ANIWORLD_MOVIE_NAMING_TEMPLATE", "{title} {resolution}.mkv")
+    monkeypatch.setattr(FilmPalastEpisode, "stream_url", "https://example.test/stream")
+    monkeypatch.setattr(common, "_read_container_resolution", lambda _: "1080p")
+    for _ in range(2):
+        movie = FilmPalastEpisode(BASE + "harbor", selected_language=GERMAN)
+        movie.download()
+        assert movie._episode_path == downloads / "Harbor 1080p.mkv"
+    assert len(episode_transfers) == 1
+
+
+def test_a_new_template_still_finds_the_older_movie(site, monkeypatch, downloads):
+    monkeypatch.setenv("ANIWORLD_MOVIE_NAMING_TEMPLATE", "Films/{title}.mkv")
+    old = downloads / "Harbor (2026)" / "Harbor (2026).mkv"
+    old.parent.mkdir()
+    old.write_text(f"aniworld_episode_url={BASE}harbor")
+    streams = [
+        {"codec_type": kind, "tags": {"language": "deu"}} for kind in ("video", "audio")
+    ]
+    monkeypatch.setattr(
+        "ffmpeg.probe",
+        lambda path: {
+            "streams": streams,
+            "format": {"tags": {"comment": Path(path).read_text()}},
+        },
+    )
+    movie = FilmPalastEpisode(BASE + "harbor", selected_language=GERMAN)
+    assert movie._episode_path == old
+    movie.selected_language = ENGLISH
+    assert movie._episode_path == downloads / "Films" / "Harbor ENGLISH.mkv"

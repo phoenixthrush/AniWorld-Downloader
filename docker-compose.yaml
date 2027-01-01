@@ -54,7 +54,15 @@ services:
     #   ANIWORLD_HLS_CONCURRENCY: "8"
 
     #   # Output files
-    #   ANIWORLD_NAMING_TEMPLATE: "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"
+    #   # One template per media type; .mkv or .mp4 picks the container.
+    #   # {{ and }} are literal braces: {{imdb-{imdbid}}} gives {imdb-tt0409591}.
+    #   # Series: {title} {year} {imdbid} {season} {episode} {language} {resolution}
+    #   # (the older ANIWORLD_NAMING_TEMPLATE still works for series when this is unset)
+    #   ANIWORLD_SERIES_NAMING_TEMPLATE: "{title} ({year}) [imdbid-{imdbid}]/Season {season}/{title} S{season}E{episode}.mkv"
+    #   # Movies: {title} {year} {imdbid} {language} {resolution}
+    #   ANIWORLD_MOVIE_NAMING_TEMPLATE: "{title} ({year})/{title} ({year}).mkv"
+    #   # Manga: {title} {year} {type} {number} {name} {language}, no extension
+    #   ANIWORLD_MANGA_NAMING_TEMPLATE: "{title}/{type} {number} - {name}"
     #   ANIWORLD_SEASON_EPISODE_NUMBERS: "0"
     #   ANIWORLD_LANG_SEPARATION: "0"
     #   ANIWORLD_MOVIE_FOLDER: "1"

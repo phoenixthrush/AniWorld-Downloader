@@ -1,6 +1,5 @@
 import re
 from html import unescape
-from pathlib import Path
 
 from ...extractors.provider.hanime_tv import (
     fetch_hanime_api_data,
@@ -16,7 +15,7 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from ..common.naming import naming_extension, naming_template, split_template_extension
+from ..common.naming import series_path, title_folder
 from ..common.paths import resolve_download_path
 from .series import HanimeTVSeries
 
@@ -70,11 +69,7 @@ class HanimeTVEpisode:
         self.__stream_url = None
         self.__provider_data = None
 
-        self.__base_folder = None
-        self.__folder_path = None
         self.__naming_title = None
-        self.__file_name = None
-        self.__file_extension = None
         self.__episode_path = None
 
         self.__is_downloaded = None
@@ -191,8 +186,6 @@ class HanimeTVEpisode:
     def selected_path(self, value):
         self.__selected_path_param = value
         self.__is_downloaded = None
-        self.__base_folder = None
-        self.__folder_path = None
         self.__episode_path = None
 
     @property
@@ -214,20 +207,6 @@ class HanimeTVEpisode:
     # -----------------------------
     # FILE PATHS
     # -----------------------------
-
-    @staticmethod
-    def _format_naming_part(
-        template_part, title, year, season_num, episode_num, language, resolution
-    ):
-        return template_part.format(
-            title=title,
-            year=year,
-            imdbid="",
-            season=f"{season_num:02d}",
-            episode=f"{episode_num:03d}",
-            language=language,
-            resolution=resolution,
-        )
 
     def _collides_in_franchise(self):
         """True when another video of this franchise claims the same number.
@@ -275,84 +254,34 @@ class HanimeTVEpisode:
         return self.__naming_title
 
     @property
+    def _episode_path(self):
+        if self.__episode_path is None:
+            self.__episode_path = series_path(
+                self.selected_path,
+                {
+                    "title": self.series.title_cleaned,
+                    "year": self.series.release_year,
+                    "imdbid": "",
+                    "season": f"{self.season.season_number:02d}",
+                    "episode": f"{self.episode_number:03d}",
+                    "language": self.selected_language,
+                    "resolution": getattr(self, "_resolution", "unknown"),
+                },
+                file_values={"title": self._naming_title},
+            )
+        return self.__episode_path
+
+    @property
     def _base_folder(self):
-        if self.__base_folder is None:
-            parts = naming_template().split("/")
-            if len(parts) <= 1:
-                self.__base_folder = Path(self.selected_path)
-            else:
-                folder_str = self._format_naming_part(
-                    parts[0],
-                    self.series.title_cleaned,
-                    self.series.release_year,
-                    self.season.season_number,
-                    self.episode_number,
-                    self.selected_language,
-                    getattr(self, "_resolution", "unknown"),
-                )
-                # Strip empty imdbid markers from folder name
-                folder_str = re.sub(r"\s*\[imdbid-\]\s*", "", folder_str).strip()
-                self.__base_folder = Path(self.selected_path) / folder_str
-        return self.__base_folder
+        return title_folder(self.selected_path, self._episode_path)
 
     @property
     def _folder_path(self):
-        if self.__folder_path is None:
-            parts = naming_template().split("/")
-            if len(parts) <= 2:
-                self.__folder_path = self._base_folder
-            else:
-                folder_str = self._format_naming_part(
-                    parts[1],
-                    self.series.title_cleaned,
-                    self.series.release_year,
-                    self.season.season_number,
-                    self.episode_number,
-                    self.selected_language,
-                    getattr(self, "_resolution", "unknown"),
-                )
-                self.__folder_path = self._base_folder / folder_str
-        return self.__folder_path
+        return self._episode_path.parent
 
     @property
     def _file_name(self):
-        if self.__file_name is None:
-            file_template, _ = split_template_extension(
-                naming_template().rpartition("/")[2]
-            )
-
-            file_template = file_template.replace("%title%", "{title}")
-            file_template = file_template.replace("%year%", "{year}")
-            file_template = file_template.replace("%imdbid%", "{imdbid}")
-            file_template = file_template.replace("%season%", "{season}")
-            file_template = file_template.replace("%episode%", "{episode}")
-            file_template = file_template.replace("%language%", "{language}")
-            file_template = file_template.replace("%resolution%", "{resolution}")
-
-            self.__file_name = self._format_naming_part(
-                file_template,
-                self._naming_title,
-                self.series.release_year,
-                self.season.season_number,
-                self.episode_number,
-                self.selected_language,
-                getattr(self, "_resolution", "unknown"),
-            )
-        return self.__file_name
-
-    @property
-    def _file_extension(self):
-        if self.__file_extension is None:
-            self.__file_extension = naming_extension()
-        return self.__file_extension
-
-    @property
-    def _episode_path(self):
-        if self.__episode_path is None:
-            self.__episode_path = (
-                self._folder_path / f"{self._file_name}.{self._file_extension}"
-            )
-        return self.__episode_path
+        return self._episode_path.stem
 
     @property
     def is_downloaded(self):
