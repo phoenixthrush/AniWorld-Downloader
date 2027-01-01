@@ -20,6 +20,8 @@
   const languageSelect = el("languageSelect");
   const providerSelect = el("providerSelect");
   const languageProviderRow = el("languageProviderRow");
+  const allLanguagesRow = el("allLanguagesRow");
+  const allLanguages = el("allLanguages");
   const mangaFireRow = el("mangaFireRow");
   const customPathRow = el("customPathRow");
   const customPathSelect = el("customPathSelect");
@@ -96,6 +98,9 @@
   }
 
   const isMangaFire = (url) => url.includes("mangafire.to/");
+
+  // Queue language that downloads every language an episode offers (web/worker.py)
+  const ALL_LANGUAGES = "All Languages";
 
   /* ===== Site switch ===== */
   function moveThumb() {
@@ -487,6 +492,8 @@
     accordion.innerHTML = "";
     selectAll.checked = false;
     seasons = [];
+    allLanguages.checked = false;
+    languageSelect.closest(".field").hidden = false;
     episodeCache = {};
     episodeLoads = {};
     availableProviders = null;
@@ -512,9 +519,16 @@
   }
 
   function updateProviderSelect() {
-    const forLanguage = availableProviders && availableProviders[languageSelect.value];
+    const forLanguage =
+      availableProviders &&
+      (allLanguages.checked
+        ? [...new Set(Object.values(availableProviders).flat())]
+        : availableProviders[languageSelect.value]);
     if (forLanguage && forLanguage.length) {
+      const previous = providerSelect.value;
       fillProviderSelect(forLanguage);
+      // The combined list can grow with every opened season, keep the user's pick
+      if (allLanguages.checked && forLanguage.includes(previous)) providerSelect.value = previous;
     } else if (!["megakino", "moflix"].includes(currentSite)) {
       fillProviderSelect(window.STATIC_PROVIDERS);
     } else {
@@ -568,7 +582,7 @@
     if (token !== openToken) return;
     const previous = languageSelect.value;
     restrictLanguages();
-    if (refresh || previous !== languageSelect.value) updateProviderSelect();
+    if (allLanguages.checked || refresh || previous !== languageSelect.value) updateProviderSelect();
   }
 
   async function fetchProviders(episodeUrl, token) {
@@ -579,13 +593,17 @@
       const existing = currentSite === "sto" && availableProviders;
       availableProviders = existing ? { ...data.providers, ...existing } : data.providers || null;
       restrictLanguages();
-      if (!existing?.[previous] || previous !== languageSelect.value) updateProviderSelect();
+      if (allLanguages.checked || !existing?.[previous] || previous !== languageSelect.value) updateProviderSelect();
     } catch (e) {
       // keep the static provider list when the probe fails
     }
   }
 
   languageSelect.addEventListener("change", updateProviderSelect);
+  allLanguages.addEventListener("change", () => {
+    languageSelect.closest(".field").hidden = allLanguages.checked;
+    updateProviderSelect();
+  });
 
   async function openSeries(url) {
     const token = ++openToken;
@@ -598,6 +616,7 @@
     const fixed = fixedStream(url);
     const manga = isMangaFire(url);
     languageProviderRow.hidden = Boolean(fixed) || manga;
+    allLanguagesRow.hidden = languageProviderRow.hidden;
     mangaFireRow.hidden = !manga;
     if (!fixed && !manga) {
       rebuildLanguageOptions();
@@ -736,8 +755,11 @@
   }
 
   function seasonReady(index) {
+    const wanted = allLanguages.checked
+      ? Array.from(languageSelect.options, (option) => option.value)
+      : [languageSelect.value];
     return Boolean(episodeCache[index]) &&
-      !seasons[index].failedLanguages?.includes(languageSelect.value);
+      !seasons[index].failedLanguages?.some((language) => wanted.includes(language));
   }
 
   function loadEpisodes(index, token = openToken) {
@@ -1006,7 +1028,13 @@
       episodes,
       title: seriesTitle,
       series_url: seriesUrl,
-      language: fixed ? fixed.language : manga ? "MangaFire" : languageSelect.value,
+      language: fixed
+        ? fixed.language
+        : manga
+          ? "MangaFire"
+          : allLanguages.checked
+            ? ALL_LANGUAGES
+            : languageSelect.value,
       provider: fixed ? fixed.provider : manga ? "MangaFire" : providerSelect.value
     };
     if (manga) body.mangafire_format = el("mangaFireFormat").value;
