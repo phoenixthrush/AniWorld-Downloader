@@ -192,6 +192,19 @@ def test_new_paths_keep_the_season(model, tmp_path, monkeypatch):
     assert episode._file_extension == "mp4"
 
 
+def test_the_series_template_names_the_file_not_the_movie_one(
+    model, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(
+        "ANIWORLD_SERIES_NAMING_TEMPLATE", "{title}/{title} S{season}E{episode}.mp4"
+    )
+    monkeypatch.setenv("ANIWORLD_MOVIE_NAMING_TEMPLATE", "{title}/{title}.mkv")
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title}/{title}.mkv")
+    episode = make_episode(model, tmp_path)
+    assert episode._file_extension == "mp4"
+    assert episode._episode_path == tmp_path / "Example" / "Example S02E062.mp4"
+
+
 @pytest.mark.parametrize(
     "template,legacy",
     [

@@ -998,38 +998,42 @@ class MegaKinoEpisode(TemplateEpisodePaths):
     def _new_episode_path(self):
         if not self.is_series:
             return self._template_path(self.title_cleaned, year=self.release_year)
-        return self.__show_path(self.season_number)
+        title, numbers = self.__show(self.season_number)
+        return self._template_path(title, **numbers)
 
-    def __show_path(self, season):
+    def __show(self, season):
+        """The title and numbers that name this video as part of `season`."""
         number = self.__episode_index or 1
-        if not re.search(r"\{season\b|%season%", naming_template()):
+        if not re.search(r"\{season\b|%season%", naming_template("series")):
             # Only the page's own title and year keep the seasons apart then.
-            return self._template_path(
-                self.title_cleaned, year=self.release_year, episode=number
-            )
+            return self.title_cleaned, {"year": self.release_year, "episode": number}
         # The site sometimes gives each season a different year.
         show = megakino_show_title(self.title_cleaned)
-        return self._template_path(show, season=season, episode=number)
+        return show, {"season": season, "episode": number}
 
     def _legacy_episode_paths(self, suffix):
         """Where older versions saved this video."""
+        year = self.release_year
         if not self.is_series:
             return [
-                self._movie_path(f"{self.title_cleaned} ({self.release_year})", suffix)
+                *self._old_template_paths(self.title_cleaned, year=year),
+                self._movie_path(f"{self.title_cleaned} ({year})", suffix),
             ]
         folder = Path(self.selected_path) / clean_title(
             self.title_cleaned or self.title or "MegaKino"
         )
         number = self.__episode_index or 1
-        paths = [folder / f"{self.title_cleaned} - E{number:02d}{suffix}"]
+        title, numbers = self.__show(self.season_number)
+        paths = self._old_template_paths(title, **numbers)
         # Every season used to be its own show with a season 01. Without a season
         # or year in its name that is the path of the real season 1.
-        old = self._template_path(
-            self.title_cleaned, year=self.release_year, season=1, episode=number
+        old = self._old_template_paths(
+            self.title_cleaned, year=year, season=1, episode=number
         )
-        if self.season_number == 1 or old != self.__show_path(1):
-            paths.insert(0, old)
-        return paths
+        title, numbers = self.__show(1)
+        if self.season_number == 1 or old != self._old_template_paths(title, **numbers):
+            paths += old
+        return [*paths, folder / f"{self.title_cleaned} - E{number:02d}{suffix}"]
 
     # -----------------------------
     # PUBLIC METHODS

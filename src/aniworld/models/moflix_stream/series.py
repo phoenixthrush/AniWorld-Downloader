@@ -322,20 +322,24 @@ class MoflixEpisode(TemplateEpisodePaths):
         return f"{base} ({year})" if year else base
 
     @property
+    def _numbers(self):
+        return {
+            "year": self.release_year,
+            "season": self.season_number if self.is_series else None,
+            "episode": self.episode_number if self.is_series else None,
+        }
+
+    @property
     def _new_episode_path(self):
-        return self._template_path(
-            self.title_cleaned,
-            year=self.release_year,
-            season=self.season_number if self.is_series else None,
-            episode=self.episode_number if self.is_series else None,
-        )
+        return self._template_path(self.title_cleaned, **self._numbers)
 
     def _legacy_episode_paths(self, suffix):
         name = self._movie_basename
+        paths = self._old_template_paths(self.title_cleaned, **self._numbers)
         if not self.is_series:
-            return [self._movie_path(name, suffix)]
+            return [*paths, self._movie_path(name, suffix)]
         folder = self._movie_folder(name) / f"Season {self.season_id}"
-        return [folder / f"{name} S{self.season_id}E{self.episode_id}{suffix}"]
+        return [*paths, folder / f"{name} S{self.season_id}E{self.episode_id}{suffix}"]
 
     @property
     def _title_data(self):

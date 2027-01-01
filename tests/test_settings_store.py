@@ -318,40 +318,56 @@ def test_unsupported_formats_are_refused(fmt):
 
 def test_changing_the_format_only_touches_the_extension():
     update_settings({"output_format": "mp4"})
-    template = os.environ["ANIWORLD_NAMING_TEMPLATE"]
+    template = os.environ["ANIWORLD_SERIES_NAMING_TEMPLATE"]
     assert template.endswith(".mp4")
     assert "{title}" in template and "Season {season}" in template
+    assert os.environ["ANIWORLD_MOVIE_NAMING_TEMPLATE"] == (
+        "{title} ({year})/{title} ({year}).mp4"
+    )
+    assert "ANIWORLD_MANGA_NAMING_TEMPLATE" not in os.environ
+
+
+def test_the_format_moves_an_old_template_to_the_series_key(monkeypatch):
+    """The old key still names series, but must not linger and disagree."""
+    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title}/{title} E{episode}.mkv")
+    assert settings_store.output_format() == "mkv"
+    update_settings({"output_format": "mp4"})
+    assert "ANIWORLD_NAMING_TEMPLATE" not in os.environ
+    assert os.environ["ANIWORLD_SERIES_NAMING_TEMPLATE"] == (
+        "{title}/{title} E{episode}.mp4"
+    )
 
 
 def test_the_format_survives_a_round_trip():
     update_settings({"output_format": "mp4"})
     update_settings({"output_format": "mkv"})
     assert settings_store.output_format() == "mkv"
-    assert os.environ["ANIWORLD_NAMING_TEMPLATE"].endswith(".mkv")
+    assert os.environ["ANIWORLD_SERIES_NAMING_TEMPLATE"].endswith(".mkv")
+    assert os.environ["ANIWORLD_MOVIE_NAMING_TEMPLATE"].endswith(".mkv")
 
 
 @pytest.mark.parametrize("quote", ['"', "'"])
 def test_a_quoted_template_stays_quoted(monkeypatch, quote):
     monkeypatch.setenv(
-        "ANIWORLD_NAMING_TEMPLATE",
+        "ANIWORLD_SERIES_NAMING_TEMPLATE",
         f"{quote}{{title}}/{{title}} S{{season}}E{{episode}}.mkv{quote}",
     )
     update_settings({"output_format": "mp4"})
-    template = os.environ["ANIWORLD_NAMING_TEMPLATE"]
+    template = os.environ["ANIWORLD_SERIES_NAMING_TEMPLATE"]
     assert template == f"{quote}{{title}}/{{title}} S{{season}}E{{episode}}.mp4{quote}"
     assert settings_store.output_format() == "mp4"
 
 
 def test_a_template_without_an_extension_reads_as_mkv(monkeypatch):
     monkeypatch.setenv(
-        "ANIWORLD_NAMING_TEMPLATE", "{title}/{title} S{season}E{episode}"
+        "ANIWORLD_SERIES_NAMING_TEMPLATE", "{title}/{title} S{season}E{episode}"
     )
     assert settings_store.output_format() == "mkv"
 
 
 def test_a_dot_in_the_folder_does_not_confuse_the_format(monkeypatch):
     monkeypatch.setenv(
-        "ANIWORLD_NAMING_TEMPLATE", "Shows.v1/Season 1/{title} S01E01.mp4"
+        "ANIWORLD_SERIES_NAMING_TEMPLATE", "Shows.v1/Season 1/{title} S01E01.mp4"
     )
     assert settings_store.output_format() == "mp4"
 
@@ -554,12 +570,12 @@ PREVIEW_TITLE = "KonoSuba God\u2019s blessing on this wonderful world!"
 # downloader does, or it is worse than showing nothing.
 # ---------------------------------------------------------------------------
 def test_the_preview_puts_the_path_and_the_template_together(monkeypatch, tmp_path):
-    """The full cleaned title and the year range, the way a real page gives them."""
+    """The full cleaned title; of the year range a real page gives, the first year."""
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
     preview = settings_store.preview_paths()
     assert preview["episode"] == str(
         tmp_path
-        / f"{PREVIEW_TITLE} (2016-2025) [imdbid-tt5370118]"
+        / f"{PREVIEW_TITLE} (2016) [imdbid-tt5370118]"
         / "Season 01"
         / f"{PREVIEW_TITLE} S01E003.mkv"
     )
@@ -607,13 +623,26 @@ def test_a_movie_lands_where_the_movie_sites_put_it(monkeypatch, tmp_path):
     assert settings_store.preview_paths()["movie"] == str(real._episode_path)
 
 
-def test_a_movie_does_not_use_the_template(monkeypatch, tmp_path):
-    """Movies get "Title (Year)" whatever the template says, plus its extension."""
+def test_a_movie_uses_the_movie_template(monkeypatch, tmp_path):
+    """The series template never names a movie."""
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
-    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title}/S{season}/{title}.mp4")
-    assert settings_store.preview_paths()["movie"] == str(
-        tmp_path / "Your Name (2016)" / "Your Name (2016).mp4"
+    monkeypatch.setenv(
+        "ANIWORLD_SERIES_NAMING_TEMPLATE", "{title}/S{season}/{title}.mkv"
     )
+    monkeypatch.setenv(
+        "ANIWORLD_MOVIE_NAMING_TEMPLATE",
+        "{title} {{imdb-{imdbid}}} {{x}}/{title} ({year}).mp4",
+    )
+    # Movie sites report no IMDb id, so the empty tag goes; literal braces stay.
+    assert settings_store.preview_paths()["movie"] == str(
+        tmp_path / "Your Name {x}" / "Your Name (2016).mp4"
+    )
+
+
+def test_a_placeholder_a_movie_cannot_fill_is_reported(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
+    monkeypatch.setenv("ANIWORLD_MOVIE_NAMING_TEMPLATE", "{title} S{season}.mkv")
+    assert "{season}" in settings_store.preview_paths()["error"]
 
 
 def test_a_movie_without_its_own_folder(monkeypatch, tmp_path):
@@ -633,7 +662,9 @@ def test_the_preview_follows_the_language_folders(monkeypatch, tmp_path):
 
 def test_a_template_of_two_parts_has_no_season_folder(monkeypatch, tmp_path):
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
-    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "{title}/{title} E{episode}.mkv")
+    monkeypatch.setenv(
+        "ANIWORLD_SERIES_NAMING_TEMPLATE", "{title}/{title} E{episode}.mkv"
+    )
     assert settings_store.preview_paths()["episode"] == str(
         tmp_path / PREVIEW_TITLE / f"{PREVIEW_TITLE} E003.mkv"
     )
@@ -642,18 +673,23 @@ def test_a_template_of_two_parts_has_no_season_folder(monkeypatch, tmp_path):
 @pytest.mark.parametrize("quote", ["", '"', "'"])
 def test_a_template_of_one_part_is_a_file_in_the_root(monkeypatch, tmp_path, quote):
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
-    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", f"{quote}{{title}}.mp4{quote}")
+    monkeypatch.setenv(
+        "ANIWORLD_SERIES_NAMING_TEMPLATE", f"{quote}{{title}}.mp4{quote}"
+    )
     assert settings_store.output_format() == "mp4"
     assert settings_store.preview_paths() == {
         "episode": str(tmp_path / f"{PREVIEW_TITLE}.mp4"),
-        "movie": str(tmp_path / "Your Name (2016)" / "Your Name (2016).mp4"),
+        # movies keep their own template and its container
+        "movie": str(tmp_path / "Your Name (2016)" / "Your Name (2016).mkv"),
     }
 
 
 def test_the_percent_style_placeholders_are_filled_in_too(monkeypatch, tmp_path):
     """The downloader accepts %title%, so the preview has to as well."""
     monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
-    monkeypatch.setenv("ANIWORLD_NAMING_TEMPLATE", "%title% S%season%E%episode%.mkv")
+    monkeypatch.setenv(
+        "ANIWORLD_SERIES_NAMING_TEMPLATE", "%title% S%season%E%episode%.mkv"
+    )
     assert settings_store.preview_paths()["episode"].endswith(
         f"{PREVIEW_TITLE} S01E003.mkv"
     )
@@ -667,6 +703,19 @@ def test_a_placeholder_no_download_can_fill_is_reported(monkeypatch, tmp_path):
     preview = settings_store.preview_paths()
     assert "{nope}" in preview["error"]
     assert "episode" not in preview
+
+
+@pytest.mark.parametrize(
+    "kind,template,required",
+    [("movie", "movie.mkv", "{title}"), ("manga", "{title}/{type}", "{number}")],
+)
+def test_a_template_that_mixes_up_downloads_is_reported(
+    monkeypatch, tmp_path, kind, template, required
+):
+    monkeypatch.setenv("ANIWORLD_DOWNLOAD_PATH", str(tmp_path))
+    monkeypatch.setenv(f"ANIWORLD_{kind.upper()}_NAMING_TEMPLATE", template)
+    error = settings_store.preview_paths()["error"]
+    assert f"must contain {required}" in error
 
 
 def test_the_preview_takes_a_path_that_is_only_being_typed(tmp_path):

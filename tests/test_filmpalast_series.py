@@ -333,3 +333,22 @@ def test_series_path_tracks_language_and_output_folder(page, monkeypatch, tmp_pa
     assert episode._episode_path == tmp_path / "Demo/English Dub/S02E003.mp4"
     episode.selected_path = tmp_path / "other"
     assert episode._episode_path == tmp_path / "other/Demo/English Dub/S02E003.mp4"
+
+
+def test_an_episode_named_by_v5_8_6_is_reused(page, transfers, monkeypatch, downloads):
+    """The old formatter kept the dangling dash of an empty value."""
+    monkeypatch.setenv(
+        "ANIWORLD_SERIES_NAMING_TEMPLATE",
+        "{title} - {year}/{title} S{season}E{episode}",
+    )
+    url = page("arcane-s02e09", "Arcane S02E09")
+    old = downloads / "Arcane -" / "Arcane S02E009.mkv"
+    old.parent.mkdir()
+    old.write_text(f"aniworld_episode_url={url}")
+    episode = FilmPalastEpisode(url)
+    assert episode._episode_path == old
+    episode.download()
+    assert not transfers
+
+    new = FilmPalastEpisode(page("arcane-s02e08", "Arcane S02E08"))
+    assert new._episode_path == downloads / "Arcane" / "Arcane S02E008.mkv"
