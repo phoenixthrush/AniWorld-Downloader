@@ -525,7 +525,10 @@
         ? [...new Set(Object.values(availableProviders).flat())]
         : availableProviders[languageSelect.value]);
     if (forLanguage && forLanguage.length) {
+      const previous = providerSelect.value;
       fillProviderSelect(forLanguage);
+      // The combined list can grow with every opened season, keep the user's pick
+      if (allLanguages.checked && forLanguage.includes(previous)) providerSelect.value = previous;
     } else if (!["megakino", "moflix"].includes(currentSite)) {
       fillProviderSelect(window.STATIC_PROVIDERS);
     } else {
@@ -579,7 +582,7 @@
     if (token !== openToken) return;
     const previous = languageSelect.value;
     restrictLanguages();
-    if (refresh || previous !== languageSelect.value) updateProviderSelect();
+    if (allLanguages.checked || refresh || previous !== languageSelect.value) updateProviderSelect();
   }
 
   async function fetchProviders(episodeUrl, token) {
@@ -590,7 +593,7 @@
       const existing = currentSite === "sto" && availableProviders;
       availableProviders = existing ? { ...data.providers, ...existing } : data.providers || null;
       restrictLanguages();
-      if (!existing?.[previous] || previous !== languageSelect.value) updateProviderSelect();
+      if (allLanguages.checked || !existing?.[previous] || previous !== languageSelect.value) updateProviderSelect();
     } catch (e) {
       // keep the static provider list when the probe fails
     }
@@ -752,8 +755,11 @@
   }
 
   function seasonReady(index) {
+    const wanted = allLanguages.checked
+      ? Array.from(languageSelect.options, (option) => option.value)
+      : [languageSelect.value];
     return Boolean(episodeCache[index]) &&
-      !seasons[index].failedLanguages?.includes(languageSelect.value);
+      !seasons[index].failedLanguages?.some((language) => wanted.includes(language));
   }
 
   function loadEpisodes(index, token = openToken) {
