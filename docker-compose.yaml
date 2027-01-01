@@ -63,6 +63,8 @@ services:
     #   # Auto-Sync for series already on disk
     #   ANIWORLD_ENABLE_AUTOSYNC: "0"
     #   ANIWORLD_AUTOSYNC_NEW_ONLY: "0"
+    #   ANIWORLD_AUTOSYNC_STO: "0"
+    #   ANIWORLD_AUTOSYNC_WHITELIST_ONLY: "0"
     #   ANIWORLD_AUTOSYNC_MODE: "interval"  # interval | cron
     #   ANIWORLD_AUTOSYNC_INTERVAL: "24h"
     #   ANIWORLD_AUTOSYNC_CRON: "0 3 * * *"

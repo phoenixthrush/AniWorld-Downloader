@@ -95,6 +95,16 @@ def autosync_new_only():
     return _flag("ANIWORLD_AUTOSYNC_NEW_ONLY")
 
 
+def autosync_sto():
+    """Also check serienstream.to's newest episodes. Off by default, see above."""
+    return _flag("ANIWORLD_AUTOSYNC_STO")
+
+
+def autosync_whitelist_only():
+    """Sync only the titles on the Auto-Sync whitelist. Off by default, see above."""
+    return _flag("ANIWORLD_AUTOSYNC_WHITELIST_ONLY")
+
+
 # ---------------------------------------------------------------------------
 # When Auto-Sync runs
 #
@@ -458,6 +468,8 @@ def read_settings():
         "enable_library": library_enabled(),
         "enable_autosync": autosync_enabled(),
         "autosync_new_only": autosync_new_only(),
+        "autosync_sto": autosync_sto(),
+        "autosync_whitelist_only": autosync_whitelist_only(),
         "autosync_mode": autosync_mode(),
         "autosync_interval": autosync_interval(),
         "autosync_interval_seconds": autosync_interval_seconds(),
@@ -493,6 +505,8 @@ _BOOL_SETTINGS = {
     "enable_library": "ANIWORLD_ENABLE_LIBRARY",
     "enable_autosync": "ANIWORLD_ENABLE_AUTOSYNC",
     "autosync_new_only": "ANIWORLD_AUTOSYNC_NEW_ONLY",
+    "autosync_sto": "ANIWORLD_AUTOSYNC_STO",
+    "autosync_whitelist_only": "ANIWORLD_AUTOSYNC_WHITELIST_ONLY",
     "movie_folder": "ANIWORLD_MOVIE_FOLDER",
     **{f"enable_{site}": site_env_key(site) for site in SITE_KEYS},
 }
@@ -672,6 +686,11 @@ def _env_sections():
                 ("ANIWORLD_ENABLE_LIBRARY", _one_or_zero(library_enabled())),
                 ("ANIWORLD_ENABLE_AUTOSYNC", _one_or_zero(autosync_enabled())),
                 ("ANIWORLD_AUTOSYNC_NEW_ONLY", _one_or_zero(autosync_new_only())),
+                ("ANIWORLD_AUTOSYNC_STO", _one_or_zero(autosync_sto())),
+                (
+                    "ANIWORLD_AUTOSYNC_WHITELIST_ONLY",
+                    _one_or_zero(autosync_whitelist_only()),
+                ),
                 ("ANIWORLD_AUTOSYNC_MODE", autosync_mode()),
                 ("ANIWORLD_AUTOSYNC_INTERVAL", autosync_interval()),
                 ("ANIWORLD_AUTOSYNC_CRON", autosync_cron()),

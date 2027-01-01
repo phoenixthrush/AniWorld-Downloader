@@ -163,6 +163,15 @@ _TABLES = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS autosync_whitelist (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        series_url TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL DEFAULT '',
+        language TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS autosync_state (
         key TEXT PRIMARY KEY,
         value TEXT
@@ -613,6 +622,30 @@ def is_copy_queued_or_running(series_url, language, custom_path_id=None):
         return row["n"] > 0
 
 
+def completed_episode_urls(language):
+    """Episodes finished downloads fetched in this language, until those are cleared.
+
+    An item with some failed episodes still counts as completed, so the ones in
+    its errors are left out.
+    """
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT episodes, errors FROM download_queue "
+            "WHERE language = ? AND status = 'completed'",
+            (language,),
+        ).fetchall()
+    found = set()
+    for row in rows:
+        failed = {error["url"] for error in json.loads(row["errors"])}
+        # MangaFire queues dicts, every other site plain URLs
+        found.update(
+            entry
+            for entry in json.loads(row["episodes"])
+            if isinstance(entry, str) and entry not in failed
+        )
+    return found
+
+
 def get_queue_item(queue_id):
     with session() as conn:
         return _row(conn, "SELECT * FROM download_queue WHERE id = ?", (queue_id,))
@@ -870,6 +903,29 @@ def remove_autosync_exclusion(series_url=None, exclusion_id=None):
             conn.execute(
                 "DELETE FROM autosync_exclusions WHERE series_url = ?", (series_url,)
             )
+
+
+def get_autosync_whitelist():
+    with session() as conn:
+        return _rows(
+            conn, "SELECT * FROM autosync_whitelist ORDER BY title COLLATE NOCASE"
+        )
+
+
+def add_autosync_whitelist(series_url, title, language):
+    # Adding a followed title again is how its language is changed
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO autosync_whitelist (series_url, title, language) VALUES (?, ?, ?) "
+            "ON CONFLICT(series_url) DO UPDATE SET "
+            "title = excluded.title, language = excluded.language",
+            (series_url, title, language),
+        )
+
+
+def remove_autosync_whitelist(entry_id):
+    with session() as conn:
+        conn.execute("DELETE FROM autosync_whitelist WHERE id = ?", (entry_id,))
 
 
 def get_autosync_state():
