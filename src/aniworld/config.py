@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 import certifi
 from niquests import Session
 from niquests.adapters import HTTPAdapter
+from niquests.utils import DEFAULT_ACCEPT_ENCODING
 
 from .env import (
     CA_BUNDLE_ENV_VARS,
@@ -187,7 +188,8 @@ GLOBAL_SESSION = new_http_session(
         "Accept-Language": "en-US,en;q=0.9",
         "Sec-Fetch-Mode": "navigate",
         "User-Agent": DEFAULT_USER_AGENT,
-        "Accept-Encoding": "gzip, deflate, br",
+        # Niquests includes br only when a Brotli decoder is installed.
+        "Accept-Encoding": DEFAULT_ACCEPT_ENCODING,
         "Referer": "https://aniworld.to/search",
         "Priority": "u=0, i",
     },

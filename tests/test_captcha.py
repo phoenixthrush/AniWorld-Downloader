@@ -687,7 +687,7 @@ def test_sto_leaves_dialog_open_without_a_clear_player_switch(
 
 
 @pytest.mark.parametrize("required_clicks", [1, 2, 3])
-def test_player_retries_a_reset_language_once_before_opening_the_provider_menu(
+def test_aniworld_uses_button_handlers_under_overlays_and_retries_a_reset_track_once(
     browser, required_clicks
 ):
     _, page = browser
@@ -696,9 +696,9 @@ def test_player_retries_a_reset_language_once_before_opening_the_provider_menu(
     dialog.count.return_value = 0
     option.count.return_value = 1
     option.get_attribute.return_value = "ja+de"
-    option.is_visible.side_effect = lambda: menu.click.called
+    option.is_visible.side_effect = lambda: menu.evaluate.called
     language.is_visible.side_effect = lambda: (
-        language.click.call_count < required_clicks
+        language.evaluate.call_count < required_clicks
     )
     dropdown = Mock()
     dropdown.filter.return_value.locator.return_value = menu
@@ -717,13 +717,15 @@ def test_player_retries_a_reset_language_once_before_opening_the_provider_menu(
     clicked = []
     for _ in range(5):
         captcha._select_player_option(page, "Doodstream", "3", clicked)
-    assert language.click.call_count == min(required_clicks, 2)
+    for control in (language, menu, option):
+        control.click.assert_not_called()
+    assert language.evaluate.call_count == min(required_clicks, 2)
     if required_clicks <= 2:
-        menu.click.assert_called_once()
-        option.click.assert_called_once()
+        menu.evaluate.assert_called_once()
+        option.evaluate.assert_called_once()
     else:
-        menu.click.assert_not_called()
-        option.click.assert_not_called()
+        menu.evaluate.assert_not_called()
+        option.evaluate.assert_not_called()
 
 
 @pytest.mark.parametrize(

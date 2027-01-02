@@ -811,22 +811,22 @@ def _select_player_option(page, provider, language_id, clicked):
         if not track:
             return
         language = page.locator(
-            f"button[data-track-key={json.dumps(track)}]:not([data-play-url]):not(.active)"
+            f"button[data-track-key={json.dumps(track)}]:enabled:not([data-play-url]):not(.active)"
         )
         if language.is_visible():
             step, control = "language", language
         else:
             menu = page.locator(".dropdown").filter(has=option)
-            step, control = "menu", menu.locator('button[data-bs-toggle="dropdown"]')
+            step, control = (
+                "menu",
+                menu.locator('button[data-bs-toggle="dropdown"]:enabled'),
+            )
     # AniWorld can restore the default language during startup. Retry only that
     # control once, while the requested language is still inactive.
     retry_language = step == "language" and clicked == ["language"]
     if (step not in clicked or retry_language) and control.is_visible():
-        if sto and step == "provider":
-            # Use the button's own handler, as for Weiter, to avoid ad overlays.
-            control.evaluate("button => button.click()", timeout=500)
-        else:
-            control.click(timeout=500)
+        # Overlays on both sites can intercept pointer clicks on the player controls.
+        control.evaluate("button => button.click()", timeout=500)
         clicked.append(step)
 
 

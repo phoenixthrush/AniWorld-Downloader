@@ -19,7 +19,7 @@ classifiers = [
 # requires version numbers from 11/2026
 dependencies = [
   "certifi",                                                                  # >=3.7
-  "niquests",                                                                 # >=3.7
+  "niquests[brotli]",                                                         # >=3.7
   "npyscreen",                                                                # >=3.7
   "ffmpeg-python",                                                            # ???
   "python-dotenv",                                                            # >=3.10

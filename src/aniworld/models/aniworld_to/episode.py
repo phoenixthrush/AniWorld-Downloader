@@ -7,7 +7,6 @@ from niquests.exceptions import RequestException
 
 from ...config import (
     ANIWORLD_EPISODE_PATTERN,
-    GLOBAL_SESSION,
     INVERSE_LANG_KEY_MAP,
     LANG_KEY_MAP,
     LANG_LABELS,
@@ -33,11 +32,11 @@ from ..common.extraction import (
 )
 from ..common.http import (
     CaptchaRequired,
+    PlayerBrowserRequired,
     PlayerLinkGone,
     get_html,
+    get_public_player,
     get_saved_login_player,
-    raise_for_gone_player_link,
-    raise_for_hoster_status,
 )
 from ..common.naming import existing_numbered_episode_path, naming_extension
 from ..common.numbering import episode_number_from_title
@@ -178,45 +177,41 @@ class AniworldEpisode:
         )
         if response is not None:
             return response
-        response = GLOBAL_SESSION.get(redirect_url, timeout=15)
-        if urlparse(redirect_url).hostname in {
-            "aniworld.to",
-            "www.aniworld.to",
-        }:
-            raise_for_gone_player_link(response, redirect_url)
-        if urlparse(str(response.url or redirect_url)).hostname in {
-            "aniworld.to",
-            "www.aniworld.to",
-        }:
-            response.raise_for_status()
+        return get_public_player(redirect_url, site_hosts=("aniworld.to",))
+
+    def _resolve_player_url(self):
+        from ...playwright.captcha import is_player_bridge, wait_for_player
+
+        try:
+            response = self._fetch_player_redirect()
+        except PlayerBrowserRequired as exc:
+            logger.debug("%s", exc)
         else:
-            raise_for_hoster_status(response)
-        return response
+            url = str(response.url or "").strip()
+            if urlparse(url).hostname not in {
+                "aniworld.to",
+                "www.aniworld.to",
+            } or not is_player_bridge(response.text):
+                return url
+
+        language_id = INVERSE_LANG_KEY_MAP[
+            self._normalize_language(self.selected_language)
+        ]
+        return wait_for_player(
+            aniworld_page_url(self.url),
+            self.selected_provider,
+            LANG_LABELS[language_id],
+            language_id,
+        )
 
     @property
     def provider_url(self):
         if self.__provider_url is None:
-            from ...playwright.captcha import is_player_bridge, wait_for_player
-
             try:
-                response = self._fetch_player_redirect()
+                url = self._resolve_player_url()
             except PlayerLinkGone:
                 self.__html = self.__provider_data = self.__redirect_url = None
-                response = self._fetch_player_redirect()
-            url = str(response.url or "").strip()
-            if urlparse(url).hostname in {
-                "aniworld.to",
-                "www.aniworld.to",
-            } and is_player_bridge(response.text):
-                language_id = INVERSE_LANG_KEY_MAP[
-                    self._normalize_language(self.selected_language)
-                ]
-                url = wait_for_player(
-                    aniworld_page_url(self.url),
-                    self.selected_provider,
-                    LANG_LABELS[language_id],
-                    language_id,
-                )
+                url = self._resolve_player_url()
             parsed = urlparse(url)
             if parsed.hostname in {"aniworld.to", "www.aniworld.to"}:
                 if urlparse(self.redirect_url).path == "/r":

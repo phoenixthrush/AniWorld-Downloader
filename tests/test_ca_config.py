@@ -1,4 +1,4 @@
-"""Certificate configuration is loaded before HTTP sessions are created."""
+"""HTTP session defaults and certificate configuration."""
 
 import importlib.util
 import os
@@ -49,6 +49,19 @@ def load_config(monkeypatch, tmp_path):
         return config, dotenv_values(env_path)
 
     return load
+
+
+@pytest.mark.parametrize("encodings", ["gzip, deflate", "gzip, deflate, br"])
+def test_shared_session_advertises_only_supported_encodings(
+    load_config, monkeypatch, encodings
+):
+    monkeypatch.setattr(niquests.utils, "DEFAULT_ACCEPT_ENCODING", encodings)
+    config, _ = load_config()
+    with config.GLOBAL_SESSION as session:
+        request = session.prepare_request(
+            niquests.Request("GET", "https://aniworld.to/")
+        )
+        assert request.headers["Accept-Encoding"] == encodings
 
 
 @pytest.mark.parametrize(

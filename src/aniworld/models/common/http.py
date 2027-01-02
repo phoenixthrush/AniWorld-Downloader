@@ -35,6 +35,10 @@ class PlayerLinkGone(RuntimeError):
     """The site's own player endpoint returned HTTP 410."""
 
 
+class PlayerBrowserRequired(CaptchaRequired):
+    """A recognized player check needs the site's browser verification flow."""
+
+
 class PlayerVerificationTimeout(TimeoutError):
     """The user did not complete verification within the manual wait."""
 
@@ -64,6 +68,24 @@ def raise_for_gone_player_link(response, requested_url):
         raise PlayerLinkGone("The site's player link is no longer available (HTTP 410)")
 
 
+def _raise_for_player_status(response, requested_url):
+    """Distinguish AniWorld's browser check from an ordinary access denial."""
+    raise_for_gone_player_link(response, requested_url)
+    target = urlsplit(response.url or "")
+    if (
+        target.scheme == "https"
+        and target.netloc.lower() in {"aniworld.to", "www.aniworld.to"}
+        and target.path == "/r"
+        and response.status_code in (200, 403, 503)
+    ):
+        html = (response.text or "").lower()
+        if ("ddg-l10n-title" in html or "ddos-guard" in html) and (
+            "checking your browser" in html or "ddg-img-loading" in html
+        ):
+            raise PlayerBrowserRequired("AniWorld requires a DDoS-Guard browser check")
+    response.raise_for_status()
+
+
 def _is_external_hoster(url, site_hosts):
     target = urlsplit(url)
     return (
@@ -71,6 +93,16 @@ def _is_external_hoster(url, site_hosts):
         and target.hostname is not None
         and target.hostname.removeprefix("www.") not in site_hosts
     )
+
+
+def get_public_player(url, *, site_hosts, timeout=15):
+    """Follow a player link without account credentials, including returns to /r."""
+    response = GLOBAL_SESSION.get(url, timeout=timeout)
+    if _is_external_hoster(str(response.url or url), site_hosts):
+        raise_for_hoster_status(response)
+    else:
+        _raise_for_player_status(response, url)
+    return response
 
 
 def get_saved_login_player(redirect_url, *, host, site_hosts, hoster_timeout=15):
@@ -93,19 +125,14 @@ def get_saved_login_player(redirect_url, *, host, site_hosts, hoster_timeout=15)
             timeout=15,
             allow_redirects=False,
         )
-    raise_for_gone_player_link(response, redirect_url)
-    response.raise_for_status()
+    _raise_for_player_status(response, redirect_url)
     location = response.headers.get("Location") if response.is_redirect else None
     if location:
         hoster_url = urljoin(redirect_url, location)
         if _is_external_hoster(hoster_url, site_hosts):
-            response = GLOBAL_SESSION.get(hoster_url, timeout=hoster_timeout)
-            # A redirect back to the site can still need player verification.
-            if _is_external_hoster(str(response.url or ""), site_hosts):
-                raise_for_hoster_status(response)
-            else:
-                response.raise_for_status()
-            return response
+            return get_public_player(
+                hoster_url, site_hosts=site_hosts, timeout=hoster_timeout
+            )
     raise CaptchaRequired(
         f"{host} did not return a hoster for the saved login. "
         f"Sign in again and update {setting}."
@@ -125,17 +152,8 @@ def is_captcha_page(html, status_code=200):
 
 
 def get_html(url, headers=None, timeout=20, check_captcha=True):
-    """GET a URL and return its text, raising CaptchaRequired on a challenge.
-
-    Forces gzip/deflate so responses are always decodable: several of the
-    German mirror sites serve Brotli, which niquests can only decode when the
-    optional brotli package is present. Without it the body comes back as
-    undecoded bytes and every parser silently finds nothing.
-    """
-    request_headers = {"Accept-Encoding": "gzip, deflate"}
-    if headers:
-        request_headers.update(headers)
-    resp = GLOBAL_SESSION.get(url, headers=request_headers, timeout=timeout)
+    """Fetch HTML with the session's supported encodings unless overridden."""
+    resp = GLOBAL_SESSION.get(url, headers=headers or {}, timeout=timeout)
     resp.raise_for_status()
     text = resp.text
     if check_captcha and is_captcha_page(text, resp.status_code):

@@ -197,6 +197,87 @@ def test_aniworld_bridge_returns_the_manually_opened_provider(monkeypatch, saved
 
 
 CHALLENGE = {"cf-mitigated": "challenge"}
+DDOS_GUARD = (
+    "<title>DDoS-Guard</title>"
+    '<h1 id="ddg-l10n-title">Checking your browser before accessing aniworld.to</h1>'
+)
+
+
+@pytest.mark.parametrize("route", ["guest", "saved-login", "back-from-hoster"])
+@pytest.mark.parametrize(
+    "status, body",
+    [
+        (403, DDOS_GUARD),
+        (200, DDOS_GUARD),
+        (503, '<h1 id="ddg-l10n-title"></h1><img id="ddg-img-loading">'),
+    ],
+)
+def test_aniworld_player_browser_check_opens_the_selected_track(
+    monkeypatch, route, status, body
+):
+    episode_url = f"{SERIES}/staffel-1/episode-5"
+    redirect = "https://aniworld.to/r?t=placeholder"
+    embed = "https://vidmoly.biz/embed-sample.html"
+    episode = AniworldEpisode(
+        episode_url, selected_language="German Sub", selected_provider="Vidmoly"
+    )
+    episode._AniworldEpisode__html = (
+        '<button data-play-url="/r?t=placeholder"'
+        ' data-provider-name="Vidmoly" data-language-id="3"></button>'
+    )
+    check = Response()
+    check.url, check.status_code = redirect, status
+    check._content = body.encode()
+    public_get = Mock(return_value=check)
+    monkeypatch.setattr(GLOBAL_SESSION, "get", public_get)
+    if route != "guest":
+        monkeypatch.setenv("ANIWORLD_ANIWORLD_REMEMBER_TOKEN", "test-token")
+        initial = check
+        if route == "back-from-hoster":
+            initial = Response()
+            initial.url, initial.status_code = redirect, 302
+            initial.headers["Location"] = embed
+        account = Mock(get=Mock(return_value=initial))
+        monkeypatch.setattr(http, "new_http_session", lambda _: nullcontext(account))
+
+    browser = Mock(return_value=embed)
+    monkeypatch.setattr(captcha, "wait_for_player", browser)
+    assert episode.provider_url == embed
+    assert episode.provider_url == embed
+    browser.assert_called_once_with(episode_url, "Vidmoly", "German Sub", "3")
+    if route == "saved-login":
+        public_get.assert_not_called()
+    else:
+        public_get.assert_called_once_with(
+            redirect if route == "guest" else embed, timeout=15
+        )
+
+
+@pytest.mark.parametrize(
+    "url, body",
+    [
+        ("https://aniworld.to/r?t=x", "Forbidden"),
+        ("https://aniworld.to/r?t=x", "<title>DDoS-Guard</title>Access denied"),
+        ("https://aniworld.to/login", DDOS_GUARD),
+        ("https://playmogo.com/r?t=x", DDOS_GUARD),
+    ],
+)
+def test_aniworld_does_not_open_browser_for_other_forbidden_responses(
+    monkeypatch, url, body
+):
+    episode = AniworldEpisode(f"{SERIES}/staffel-1/episode-1")
+    monkeypatch.setattr(
+        episode, "provider_link", lambda *_: "https://aniworld.to/r?t=x"
+    )
+    response = Response()
+    response.url, response.status_code = url, 403
+    response._content = body.encode()
+    monkeypatch.setattr(GLOBAL_SESSION, "get", Mock(return_value=response))
+    browser = Mock()
+    monkeypatch.setattr(captcha, "wait_for_player", browser)
+    with pytest.raises(HTTPError, match="403"):
+        _ = episode.provider_url
+    browser.assert_not_called()
 
 
 @pytest.mark.parametrize(

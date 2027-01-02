@@ -519,8 +519,6 @@ class FilmPalastEpisode(TemplateEpisodePaths):
             if not self.url:
                 raise ValueError("Episode URL is missing for HTML fetch.")
             logger.debug(f"fetching ({self.url})...")
-            # gzip/deflate only — filmpalast serves Brotli, which niquests
-            # can't decode without the optional brotli package.
             self.__html = get_html(
                 self.url, headers={"Referer": "https://filmpalast.to/"}
             )
